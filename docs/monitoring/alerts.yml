@@ -1,0 +1,185 @@
+# BIDVERSE Prometheus alert rules (example).
+#
+# These rules assume Prometheus scrapes /api/internal/metrics on every
+# instance. They have NOT been run against a live Prometheus/Alertmanager in
+# this repository; thresholds are starting points. See docs/observability.md.
+groups:
+  - name: bidverse.http
+    rules:
+      - alert: BidverseHttp5xxRateHigh
+        expr: |
+          (
+            sum(rate(bidverse_http_errors_total[5m]))
+            /
+            clamp_min(sum(rate(bidverse_http_requests_total[5m])), 0.001)
+          ) > 0.05
+        for: 10m
+        labels:
+          severity: critical
+          service: bidverse
+        annotations:
+          summary: "BIDVERSE 5xx rate above 5%"
+          description: "Server-side failures exceed 5% of requests for 10 minutes. Check logs with level=error and the failing endpoint, then /api/ready."
+
+      - alert: BidverseRequestLatencyHigh
+        expr: |
+          histogram_quantile(0.95, sum(rate(bidverse_http_request_duration_seconds_bucket{route!="static"}[5m])) by (le)) > 1
+        for: 10m
+        labels:
+          severity: warning
+          service: bidverse
+        annotations:
+          summary: "BIDVERSE p95 API latency above 1s"
+          description: "Check db_pool_connections{state=\"waiting\"} and db_query_duration_seconds before changing anything."
+
+      - alert: BidverseMetricsAbsent
+        expr: absent(bidverse_http_requests_total)
+        for: 5m
+        labels:
+          severity: critical
+          service: bidverse
+        annotations:
+          summary: "BIDVERSE metrics are missing"
+          description: "The process is down or the scrape target/token is wrong. Check /api/health on each instance."
+
+  - name: bidverse.database
+    rules:
+      - alert: BidverseDatabaseUnreachable
+        expr: |
+          sum(rate(bidverse_db_query_failures_total[5m])) > 0
+          or
+          max(bidverse_db_pool_connections{state="total"}) == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: bidverse
+        annotations:
+          summary: "BIDVERSE cannot reach PostgreSQL"
+          description: "Readiness should be failing. Uploads return 503 and rate limits fall back to per-process counters; authentication is not weakened. Check the database provider and pg_stat_activity."
+
+      - alert: BidverseDbPoolExhausted
+        expr: max(bidverse_db_pool_connections{state="waiting"}) > 0
+        for: 5m
+        labels:
+          severity: warning
+          service: bidverse
+        annotations:
+          summary: "BIDVERSE database pool has waiting requests"
+          description: "Requests are queueing for a connection. Look for long queries, locks, or a pool smaller than the workload (PG_POOL_MAX)."
+
+  - name: bidverse.realtime
+    rules:
+      - alert: BidverseListenerDown
+        expr: max(bidverse_bus_listener_connected) == 0
+        for: 2m
+        labels:
+          severity: warning
+          service: bidverse
+        annotations:
+          summary: "BIDVERSE notification listener is down"
+          description: "Cross-instance pushes are delayed; local sockets and polling still converge. Look for bus_listener_lost and check PostgreSQL connectivity."
+
+      - alert: BidverseNotificationFailures
+        expr: |
+          increase(bidverse_bus_publish_failures_total[10m]) > 3
+          or
+          increase(bidverse_bus_listener_reconnects_total[10m]) > 3
+        for: 5m
+        labels:
+          severity: warning
+          service: bidverse
+        annotations:
+          summary: "BIDVERSE cross-instance notifications are unhealthy"
+          description: "Repeated publish failures or listener reconnections. Check for network resets between the app and PostgreSQL."
+
+      - alert: BidverseNoActiveWebSockets
+        # Only meaningful on a busy production system; ignored while there is no traffic.
+        expr: |
+          max(bidverse_ws_connections_active) == 0
+          and
+          sum(rate(bidverse_http_requests_total[10m])) > 1
+        for: 15m
+        labels:
+          severity: info
+          service: bidverse
+        annotations:
+          summary: "BIDVERSE has traffic but no WebSocket connections"
+          description: "The upgrade route may be blocked by a proxy. Check /ws proxying and ws_connection_failures_total."
+
+  - name: bidverse.auction
+    rules:
+      - alert: BidverseAuctionTickDrift
+        expr: max_over_time(bidverse_auction_tick_drift_seconds[5m]) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+          service: bidverse
+        annotations:
+          summary: "BIDVERSE auction tick is late"
+          description: "Lots may settle late. Check CPU throttling, event-loop blocking and database latency."
+
+      - alert: BidverseBidRejectionSpike
+        expr: |
+          sum(rate(bidverse_auction_bids_total{result="rejected"}[10m]))
+          /
+          clamp_min(sum(rate(bidverse_auction_bids_total[10m])), 0.001) > 0.5
+        for: 10m
+        labels:
+          severity: info
+          service: bidverse
+        annotations:
+          summary: "More than half of bids are rejected"
+          description: "Usually a client or UI regression (stale minimum, purse limit). Not an outage by itself."
+
+  - name: bidverse.uploads
+    rules:
+      - alert: BidverseUploadFailureRate
+        expr: |
+          (
+            sum(rate(bidverse_uploads_total{result="failure"}[10m]))
+            /
+            clamp_min(sum(rate(bidverse_uploads_total[10m])), 0.001)
+          ) > 0.2
+          and
+          sum(increase(bidverse_uploads_total[10m])) >= 20
+        for: 10m
+        labels:
+          severity: warning
+          service: bidverse
+        annotations:
+          summary: "BIDVERSE upload failure rate above 20%"
+          description: "Check uploads_total by kind and 5xx logs. 413s are user quota, not a fault; 503s mean storage or database trouble."
+
+  - name: bidverse.process
+    rules:
+      - alert: BidverseMemoryHigh
+        expr: max(process_resident_memory_bytes) > 1.5e9
+        for: 10m
+        labels:
+          severity: warning
+          service: bidverse
+        annotations:
+          summary: "BIDVERSE process memory above 1.5 GB"
+          description: "Inspect ws_connections_active, upload volume and recent traffic. Restart only after capturing a heap snapshot if possible."
+
+      - alert: BidverseUnhandledRejections
+        expr: increase(bidverse_unhandled_rejections_total[10m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          service: bidverse
+        annotations:
+          summary: "BIDVERSE logged an unhandled promise rejection"
+          description: "Find the requestId or event in the structured log and fix the promise path; the process keeps serving."
+
+  - name: bidverse.ratelimit
+    rules:
+      - alert: BidverseRateLimitRejectionsHigh
+        expr: sum(rate(bidverse_ratelimit_rejections_total[5m])) > 5
+        for: 10m
+        labels:
+          severity: info
+          service: bidverse
+        annotations:
+          summary: "BIDVERSE is refusing requests at a high rate"
+          description: "Possible abuse or a limit that is too tight. Inspect by rule name; do not disable rules during an incident."

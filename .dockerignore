@@ -1,0 +1,12 @@
+.pgdata
+node_modules
+.git
+.env
+.env.*
+!.env.example
+docs
+README.md
+*.log
+public
+.github
+docker-compose.yml

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="bidverse-api" content=""><meta name="theme-color" content="#05070f"><title>BIDVERSE — The Sports Auction Arena</title>
+<link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="pages.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <a class="brand" href="#" onclick="go('home');return false" aria-label="BIDVERSE home">
+      <span class="brand-mark" aria-hidden="true">B</span>
+      <span class="brand-text"><strong>BID<span>VERSE</span></strong><small>THE SPORTS AUCTION ARENA</small></span>
+    </a>
+    <nav class="sidenav" aria-label="Main navigation">
+      <button class="nav-item" data-page="home" onclick="go('home')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11.2 12 4l8 7.2V20a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg><span>Home</span></button>
+      <button class="nav-item" data-page="auctions" onclick="go('auctions')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.6 6.4 3-3 3.4 3.4-3 3z"/><path d="m12.4 8.6 3.4 3.4"/><path d="M11.9 12.5 5.3 19.1a2 2 0 0 1-2.8-2.8l6.6-6.6z"/></svg><span>Auctions</span></button>
+      <button class="nav-item" data-page="myteams" onclick="go('myteams')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16.4 11.4a2.8 2.8 0 1 0-1.3-5.2"/><path d="M17 20a5 5 0 0 0-1.7-3.8"/></svg><span>My Teams</span></button>
+      <button class="nav-item" data-page="leagues" onclick="go('leagues')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v4.4a4 4 0 0 1-8 0z"/><path d="M8 5.6H5.2V7a3 3 0 0 0 2.8 3"/><path d="M16 5.6h2.8V7a3 3 0 0 1-2.8 3"/><path d="M12 12.4V16"/><path d="M9 20h6"/><path d="M10.4 16h3.2l.6 4H9.8z"/></svg><span>Leagues</span></button>
+      <button class="nav-item" data-page="players" onclick="go('players')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg><span>Players</span></button>
+      <button class="nav-item" data-page="analytics" onclick="go('analytics')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 19.5V10"/><path d="M10 19.5V4.5"/><path d="M15.5 19.5v-6.5"/><path d="M21 19.5H3"/></svg><span>Analytics</span></button>
+      <button class="nav-item" data-page="leaderboard" onclick="go('leaderboard')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/></svg><span>Leaderboard</span></button>
+      <button class="nav-item" data-page="community" onclick="go('community')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A2.5 2.5 0 0 1 17.5 17H8l-4 4V6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5z"/></svg><span>Community</span></button>
+    </nav>
+    <div class="side-user" id="sideUser"></div>
+    <div class="side-status"><span class="online-dot" aria-hidden="true"></span>ARENA ONLINE</div>
+    <div class="room-card">
+      <div class="crown" aria-hidden="true">👑</div>
+      <b>Create a Room</b>
+      <p>Start a private auction with your friends</p>
+      <button class="btn wide" onclick="go('setup')">＋ New Auction</button>
+    </div>
+  </aside>
+  <div class="main-wrap">
+    <div class="topbar">
+      <button class="back" id="backBtn" aria-label="Go back" onclick="goBack()">‹</button>
+      <label class="searchbox">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+        <input id="search" type="search" placeholder="Search leagues..." oninput="searchLeagues(this.value)" onkeydown="if(event.key==='Enter'){go('leagues');return false}" aria-label="Search leagues">
+      </label>
+      <div class="topicons">
+        <button class="topicon" aria-label="Notifications" onclick="openNotifications()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 15.5V11a6 6 0 1 0-12 0v4.5L4 18h16z"/><path d="M9.5 21a2.5 2.5 0 0 0 5 0"/></svg><span class="dot" aria-hidden="true"></span></button>
+        <button class="topicon" data-page="leagues" aria-label="Leagues" onclick="go('leagues')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v4.4a4 4 0 0 1-8 0z"/><path d="M8 5.6H5.2V7a3 3 0 0 0 2.8 3"/><path d="M16 5.6h2.8V7a3 3 0 0 1-2.8 3"/><path d="M12 12.4V16"/><path d="M9 20h6"/><path d="M10.4 16h3.2l.6 4H9.8z"/></svg></button>
+        <button class="topicon" data-page="auctions" aria-label="Auctions" onclick="go('auctions')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="7.5" width="19" height="9.5" rx="4.5"/><path d="M7 10.5v3.5M5.2 12.2h3.6"/><circle cx="16.4" cy="11.3" r="1"/><circle cx="18.5" cy="13.4" r="1"/></svg></button>
+        <button class="topicon" aria-label="Account settings" onclick="go('profile')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.4M12 18.6V21M4.2 7.5l2 1.2M17.8 15.3l2 1.2M3 12h2.4M18.6 12H21M4.2 16.5l2-1.2M17.8 8.7l2-1.2"/></svg></button>
+      </div>
+    </div>
+    <main id="app"></main>
+    <footer class="footer"><span>Made for managers who build dynasties</span><span>© 2026 BIDVERSE · Independent fan-made concept</span></footer>
+  </div>
+</div>
+<div id="auctionLive" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="modal" class="modal" hidden><div class="modal-card" role="dialog" aria-modal="true"><button class="modal-close" aria-label="Close" onclick="closeModal()">×</button><div id="modalBody"></div></div></div>
+<script src="app.js"></script>
+</body>
+</html>

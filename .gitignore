@@ -1,0 +1,11 @@
+node_modules/
+.pgdata/
+dist/
+.env
+*.log
+.uploads/
+public/
+
+# Local browser-QA screenshots (review evidence, not shipped)
+qa/
+backups/

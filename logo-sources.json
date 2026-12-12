@@ -1,0 +1,21 @@
+{
+  "notice": "This package does not bundle generated or unlicensed team artwork. Use these source pages to obtain official/current logos and confirm each asset's licence/permission before deployment.",
+  "cricket": {
+    "IPL": "https://www.footylogos.com/competition/indian-premier-league",
+    "official_brand_guidelines": "https://documents.iplt20.com/bcci/documents/1680174721009_Brand%26ContentProtectionGuidelines.pdf",
+    "IPL_official_site": "https://www.iplt20.com/"
+  },
+  "football": {
+    "Premier League": "https://www.footylogos.com/competition/premier-league",
+    "La Liga": "https://www.footylogos.com/competition/laliga",
+    "Bundesliga": "https://www.footylogos.com/competition/bundesliga",
+    "Serie A": "https://www.footylogos.com/competition/serie-a",
+    "Ligue 1": "https://www.footylogos.com/competition/ligue-1",
+    "logo_database": "https://www.footylogos.com/packs",
+    "Wikimedia_competition_logos": "https://commons.wikimedia.org/wiki/Category:SVG_logos_of_association_football_competitions"
+  },
+  "PKL": {
+    "official_site": "https://www.prokabaddi.com/",
+    "team_directory": "https://www.prokabaddi.com/teams"
+  }
+}

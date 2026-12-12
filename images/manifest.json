@@ -1,0 +1,21 @@
+{
+  "generatedAt": "2026-12-06",
+  "policy": "AI-generated concept imagery. No real athletes, official uniforms, readable text or club/league crests. Replace with licensed photography before commercial launch; see docs/assets.md.",
+  "images": [
+    { "file": "hero.jpg", "use": "home hero, account page", "subject": "night stadium floodlights" },
+    { "file": "cricket.jpg", "use": "home sport card, cricket league detail", "subject": "cricket action" },
+    { "file": "kabaddi.jpg", "use": "home sport card, kabaddi league detail", "subject": "kabaddi action" },
+    { "file": "football.jpg", "use": "home sport card, football league detail", "subject": "football action" },
+    { "file": "auctions.jpg", "use": "auctions page hero", "subject": "auction stage and data screens" },
+    { "file": "myteams.jpg", "use": "my teams page hero", "subject": "locker room, kits and trophy" },
+    { "file": "players.jpg", "use": "players page hero", "subject": "three athletes under floodlights" },
+    { "file": "leagues.jpg", "use": "leagues page hero", "subject": "championship trophy" },
+    { "file": "analytics.jpg", "use": "analytics page hero", "subject": "analytics command centre" },
+    { "file": "leaderboard.jpg", "use": "leaderboard page hero", "subject": "podium celebration" },
+    { "file": "community.jpg", "use": "community page hero", "subject": "stadium crowd with flags" }
+  ],
+  "missing": {
+    "officialLogos": "Not bundled. Research sources in logo-sources.json; initials fallback in the UI.",
+    "playerPhotos": "Not bundled. Initials fallback; add only licensed images."
+  }
+}

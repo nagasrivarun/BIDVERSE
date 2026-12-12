@@ -1,0 +1,179 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+# Read-only token: this workflow never writes to the repository or uses secrets.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_ENV: test
+  # A throwaway PostgreSQL service container. No production credentials are used.
+  DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/bidverse
+  APP_ORIGIN: http://127.0.0.1:3000
+  PUBLIC_BASE_URL: http://127.0.0.1:3000
+  BASE_URL: http://127.0.0.1:3000
+  # Outside production the suites may read verification/reset links from responses.
+  ALLOW_DEV_LINKS: "1"
+  # The suites register many accounts and upload many images from one address.
+  # Rate limits are shared through PostgreSQL now, so a realistic default would
+  # trip after a few suites; these values apply to the test run only.
+  AUTH_RATE_LIMIT: "1000"
+  REGISTER_RATE_LIMIT: "1000"
+  ROOM_CREATE_LIMIT: "1000"
+  BID_RATE_LIMIT: "1000"
+  BID_IP_LIMIT: "100000"
+  CHAT_RATE_LIMIT: "1000"
+  CHAT_IP_LIMIT: "100000"
+  POST_RATE_LIMIT: "1000"
+  COMMENT_RATE_LIMIT: "1000"
+  UPLOAD_RATE_LIMIT: "1000"
+  UPLOAD_IP_LIMIT: "100000"
+  RATE_LIMIT_SALT: "ci"
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: bidverse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d bidverse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install dependencies from the lockfile
+        run: npm ci
+
+      - name: Lint and static checks
+        run: npm run lint
+
+      - name: Apply schema and migrations
+        run: npm run migrate
+
+      - name: Start API server
+        run: |
+          node server.js > server.log 2>&1 &
+          echo $! > server.pid
+          for attempt in $(seq 1 60); do
+            if curl -fsS "$BASE_URL/api/health" > /dev/null; then
+              echo "server ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "server did not become ready in 60s"
+          cat server.log
+          exit 1
+
+      - name: API and integration tests
+        run: npm test
+
+      - name: Multiplayer tests
+        run: npm run test:multiplayer
+
+      - name: Feature tests
+        run: npm run test:features
+
+      - name: Row Level Security tests
+        # Needs a role that may create roles; the CI service runs as superuser.
+        run: npm run test:rls
+
+      - name: Security guard regression tests
+        # Starts its own server instances on ports 3101-3104 with specific
+        # configuration (TRUST_PROXY, SESSION_DAYS, rate limits, production mode).
+        run: npm run test:guards
+
+      - name: Provider tests against a local mock
+        # No real email/OAuth/AI network calls and no provider secrets.
+        run: npm run test:providers
+
+      - name: Frontend regression tests
+        # Runs the shipped app.js helpers against a fake document; no browser needed.
+        run: npm run test:frontend
+
+      - name: Multi-instance cluster tests
+        # Two real backend processes against the one CI database: cross-instance
+        # pushes, a killed LISTEN connection and an instance restart.
+        run: npm run test:cluster
+        env:
+          CLUSTER_PORT_A: "3111"
+          CLUSTER_PORT_B: "3112"
+
+      - name: Distributed limits and upload quotas
+        # Two real backend processes on ports 3121/3122 share one database: counters
+        # must hold across instances, and concurrent uploads must not exceed the quota.
+        run: npm run test:distributed
+        env:
+          DIST_PORT_A: "3121"
+          DIST_PORT_B: "3122"
+
+      - name: Anonymous image access and upload security
+        # Starts its own server on port 3131 with a small upload quota.
+        run: npm run test:images
+
+      - name: Rate-limit header correctness across two instances
+        # Two real backend processes on ports 3141/3142 share one database.
+        run: npm run test:headers
+        env:
+          RL_PORT_A: "3141"
+          RL_PORT_B: "3142"
+
+      - name: Observability (logs, metrics, health, readiness)
+        # Starts its own server on port 3151 with a metrics token.
+        run: npm run test:observability
+
+      - name: Operational recovery
+        # Kills pool and listener connections, then restarts the process.
+        run: npm run test:recovery
+        env:
+          RECOVERY_PORT: "3171"
+
+      - name: Backup and restore drill
+        # Creates a separate database, restores into it, verifies counts/integrity and
+        # starts the app against the copy. Never writes to the CI database.
+        run: npm run db:drill
+
+      - name: Production build (static SPA)
+        run: API_ORIGIN=http://127.0.0.1:3000 npm run build
+
+      - name: Dependency audit
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Server log
+        if: failure()
+        run: cat server.log
+
+      - name: Stop API server
+        if: always()
+        run: kill "$(cat server.pid)" 2>/dev/null || true

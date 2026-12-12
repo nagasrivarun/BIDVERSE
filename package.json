@@ -1,0 +1,44 @@
+{
+  "name": "bidverse",
+  "version": "2.0.0",
+  "private": true,
+  "description": "BIDVERSE multiplayer sports auction arena with PostgreSQL, authentication, server-authoritative auctions and realtime rooms.",
+  "main": "server.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "lint": "node scripts/check-syntax.mjs",
+    "build": "node scripts/vercel-build.mjs",
+    "test": "node scripts/test-api.mjs",
+    "test:multiplayer": "node scripts/test-multiplayer.mjs",
+    "test:features": "node scripts/test-features.mjs",
+    "test:guards": "node scripts/test-guards.mjs",
+    "test:providers": "node scripts/test-providers.mjs",
+    "test:frontend": "node scripts/test-frontend.mjs",
+    "test:cluster": "node scripts/test-cluster.mjs",
+    "test:distributed": "node scripts/test-distributed.mjs",
+    "test:images": "node scripts/test-images.mjs",
+    "test:headers": "node scripts/test-ratelimit-headers.mjs",
+    "test:observability": "node scripts/test-observability.mjs",
+    "test:recovery": "node scripts/test-recovery.mjs",
+    "test:all": "node scripts/test-api.mjs && node scripts/test-multiplayer.mjs && node scripts/test-features.mjs && node scripts/test-rls.mjs && node scripts/test-guards.mjs && node scripts/test-providers.mjs && node scripts/test-frontend.mjs && node scripts/test-cluster.mjs && node scripts/test-distributed.mjs && node scripts/test-images.mjs && node scripts/test-ratelimit-headers.mjs && node scripts/test-observability.mjs && node scripts/test-recovery.mjs",
+    "test:rls": "node scripts/test-rls.mjs",
+    "bench:queries": "node scripts/bench-queries.mjs",
+    "load:test": "node scripts/load-test.mjs",
+    "db:backup": "node scripts/db-backup.mjs",
+    "db:restore": "node scripts/db-restore.mjs",
+    "db:drill": "node scripts/db-drill.mjs",
+    "migrate": "node scripts/migrate.mjs"
+  },
+  "dependencies": {
+    "embedded-postgres": "^19.0.0-beta.20",
+    "pg": "^8.23.1",
+    "ws": "^8.23.1"
+  },
+  "allowScripts": {
+    "@embedded-postgres/linux-x64@19.0.0-beta.20": true
+  }
+}

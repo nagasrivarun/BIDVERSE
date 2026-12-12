@@ -1,0 +1,103 @@
+# BIDVERSE local/self-hosted stack: PostgreSQL + schema migration + the app.
+#
+#   cp .env.docker.example .env      # then edit SESSION_SECRET / POSTGRES_PASSWORD
+#   docker compose up -d --build
+#   open http://localhost:3000
+#
+# Storage: the database is a named volume (bidverse_pg) and uploads are a named
+# volume (bidverse_uploads) mounted at UPLOAD_DIR. Neither touches your local
+# .pgdata/ or .uploads/ directories used by `npm start`.
+#
+# This stack is for development and single-host self-hosting. Do not use the
+# example passwords in .env.docker.example for a public deployment.
+
+name: bidverse
+
+x-app-image: &app-image
+  build: .
+  image: bidverse:local
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bidverse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bidverse_local_only}
+      POSTGRES_DB: ${POSTGRES_DB:-bidverse}
+    volumes:
+      - bidverse_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  # One-shot job: applies db/schema.sql + every db/migrations/*.sql and seeds the
+  # demo catalogue only when it is empty. Safe to run on every start.
+  migrate:
+    <<: *app-image
+    restart: "no"
+    command: ["node", "scripts/migrate.mjs", "--seed"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-bidverse}:${POSTGRES_PASSWORD:-bidverse_local_only}@db:5432/${POSTGRES_DB:-bidverse}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    <<: *app-image
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: "3000"
+      HOST: 0.0.0.0
+      DATABASE_URL: postgres://${POSTGRES_USER:-bidverse}:${POSTGRES_PASSWORD:-bidverse_local_only}@db:5432/${POSTGRES_DB:-bidverse}
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env (see .env.docker.example)}
+      SESSION_DAYS: ${SESSION_DAYS:-7}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      UPLOAD_DIR: /data/uploads
+      UPLOAD_RATE_LIMIT: ${UPLOAD_RATE_LIMIT:-30}
+      UPLOAD_WINDOW_MS: ${UPLOAD_WINDOW_MS:-3600000}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-1500000}
+      AUTH_RATE_LIMIT: ${AUTH_RATE_LIMIT:-30}
+      AUTH_RATE_WINDOW_MS: ${AUTH_RATE_WINDOW_MS:-300000}
+      ALLOW_DEV_LINKS: ${ALLOW_DEV_LINKS:-0}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      EMAIL_API_URL: ${EMAIL_API_URL:-}
+      EMAIL_API_KEY: ${EMAIL_API_KEY:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
+      TICK_LEADERSHIP: ${TICK_LEADERSHIP:-pg}
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    volumes:
+      - bidverse_uploads:/data/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  bidverse_pg:
+  bidverse_uploads:
