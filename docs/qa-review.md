@@ -1,10 +1,10 @@
 # Independent review, browser QA and follow-up planning
 
-This review was performed against commit `4e74e8d` plus the fixes described below,
-on the branch `freebuff/b03c70fd3f41d8aef8f4cc1c`. It covers the repository as it
-actually is: a vanilla SPA (`app.js`), a Node HTTP/WebSocket server (`server.js`,
-`server/*.js`), PostgreSQL (`db/schema.sql`, `db/migrations/*.sql`) and the test
-suites in `scripts/`.
+This file records five review passes. The latest (pass 5, release gate) was performed
+on branch `freebuff/72ceeff9fac22dbea7c90141` starting from commit `a614640`, with the
+fixes described below. It covers the repository as it actually is: a vanilla SPA
+(`app.js`), a Node HTTP/WebSocket server (`server.js`, `server/*.js`), PostgreSQL
+(`db/schema.sql`, `db/migrations/*.sql`) and the test suites in `scripts/`.
 
 Every result in this file was produced during the review. Nothing is reported as
 verified that was not run, and the gaps are listed at the end.
@@ -795,3 +795,111 @@ was **not re-run** in this pass; its last recorded result (26/26) is in
   instance is required (the dashboard uses `sum`/`max` by design).
 - **The metrics endpoint protection has not been tested with a real admin session.**
   The token path is tested; the admin-session fallback is read-only code.
+
+---
+
+## 8. Production-readiness pass 5: release gate
+
+Scope: re-run the backup/restore drill on the current schema, perform a real-browser
+logout and image-cache audit, review the complete repository again (including the
+changes from `01e1391`, `a0429f6` and `a614640`), run the full regression suite, and
+prepare the deployment checklist. Not pushed, not deployed. Every result below was
+produced in this run unless it says NOT TESTED.
+
+### 8.1 Findings and fixes
+
+| # | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| H1 | High | The WebSocket server had no `maxPayload`: a client could announce a very large frame and the server buffered it before authentication, and compression opened a zip-bomb/CPU surface. | **Fixed.** `maxPayload: 64 KiB`, `perMessageDeflate: false`; `test:observability` asserts an oversized frame closes with code 1009. |
+| H2 | High | Messages sent before the asynchronous session check settled were queued without a bound, so an unauthenticated flood could grow memory per socket. | **Fixed.** The pre-auth queue is capped at 16 frames; beyond that the socket closes 1009 and a `flood` failure metric is incremented. |
+| M1 | Medium | The development email fallback printed the **full recipient address and the entire message**, including verification and password-reset links, to the server log; provider error bodies (which can echo recipients) were logged too. | **Fixed.** The fallback logs only a masked address and subject; provider bodies are drained, not logged. `test:providers` now sends a reset link in the body and asserts the address and token are absent from the log. |
+| M2 | Medium | Logout deleted the cookie with `SameSite=Lax` even when the session cookie was created `SameSite=None; Secure` for split hosting, so the deletion did not mirror the cookie's attributes. | **Fixed.** `clearSessionCookie(res, secure)` uses the same attributes as session creation, based on the trusted-proxy/TLS check. |
+| L1 | Low | A malformed percent-encoding in the session cookie reached `decodeURIComponent` and produced a 500 instead of an authentication failure. | **Fixed.** `parseCookies()` ignores an undecodable value; `test:images` asserts `/api/me` 401 and private image 404 with `bv_session=%E0%A4%A`. |
+| L2 | Low | Session revalidation in the WebSocket heartbeat had no overlap guard: a slow database could let passes stack and consume pool connections. | **Fixed.** A `revalidating` flag with `try/finally` skips an overlapping pass. |
+| L3 | Low | `npm run test:browser` did not exist, so the browser cache findings had no regression test. | **Added.** `scripts/test-browser-cache.mjs` (14 checks) repeats the logout/cache flow and skips explicitly when Playwright is absent. |
+
+No Critical finding. No High finding remains open.
+
+### 8.2 Browser logout and cache evidence
+
+The tests ran in a real Chromium through the preview host, with separate browser
+contexts for User A, User B and an anonymous visitor. The private image was
+`/uploads/mxjzy4r5-37060fe58047130c8361e769423fa40f.png`; the public image was an
+avatar.
+
+| Check | Result |
+| --- | --- |
+| A signed in and loaded the private image | **200**, `Cache-Control: private, no-store, max-age=0`, `Vary: Cookie` |
+| A signed out through Account settings → Sign out | `/api/me` 401, `bv_session` cookie absent |
+| Same URL with `fetch(..., {cache:'force-cache'})` after logout | **404**, `no-store` (memory/disk cache was not reused) |
+| New `<img>` after logout | `error`, `naturalWidth: 0` |
+| Reload after logout | `/api/me` 401, no `/uploads/` image in the DOM |
+| Browser Back after reload | 401, no `/uploads/` image in the DOM |
+| Direct navigation to the private URL after logout | **404 Not found** |
+| Direct navigation to the public avatar after logout | **200** |
+| User B signed in, requested A's private image | **404**, `no-store` (also fails as an `<img>`) |
+| User B requested A's public avatar | **200** |
+| Anonymous visitor requested the private image | **404**, `no-store` |
+| Anonymous visitor requested the public avatar | **200**, `public, max-age=86400`, `<img>` painted |
+| Service workers / Cache Storage | 0 registrations, 0 caches |
+| Image already painted before logout | Remains visible in the current DOM until navigation; any new request, reload, back or direct open is refused. No production screen keeps a private upload in the DOM after logout. |
+
+### 8.3 Backup/restore drill evidence
+
+Re-run against the current schema: **47 checks passed, 0 failed**. Backup 1,455 rows /
+52,107 bytes in 166 ms, checksum verified, restore 620 ms into
+`bidverse_restore_20261212T06032`, which was dropped afterwards. Migration 008 column
+and constraint were present; 44 uploads / 3,080 bytes matched quota exactly (private 5,
+public 39); 0 orphans; health 200, readiness 200, auth 200, room create/snapshot 200,
+public image 200, private image 404 `no-store`. Full table:
+[database-recovery.md](database-recovery.md).
+
+### 8.4 Regression totals
+
+| Command | Result |
+| --- | --- |
+| `npm run lint` | 45 JS files + 7 migrations, passed |
+| `npm test` | 89 passed · 0 failed |
+| `npm run test:multiplayer` | 34 passed · 0 failed |
+| `npm run test:features` | 97 passed · 0 failed |
+| `npm run test:rls` | 10 passed · 0 failed |
+| `npm run test:guards` | 79 passed · 0 failed |
+| `npm run test:providers` | 73 passed · 0 failed |
+| `npm run test:frontend` | 158 passed · 0 failed |
+| `npm run test:cluster` | 76 passed · 0 failed |
+| `npm run test:distributed` | 46 passed · 0 failed |
+| `npm run test:images` | 55 passed · 0 failed |
+| `npm run test:headers` | 34 passed · 0 failed |
+| `npm run test:observability` | 60 passed · 0 failed |
+| `npm run test:recovery` | 27 passed · 0 failed |
+| `npm run build` | built `public/` |
+| `npm audit --omit=dev --audit-level=high` | 0 vulnerabilities |
+| `npm run db:drill` | 47 checks passed · 0 failed |
+| `npm run test:browser` | **NOT TESTED** (Playwright unavailable); equivalent checks run manually above |
+
+Total: **838 assertions** (680 server-side + 158 frontend).
+
+### 8.5 Requirement status
+
+| Requirement | Status |
+| --- | --- |
+| Fresh backup/restore drill against migration 008 | **PASS** |
+| Browser logout, cache, reload, back, direct URL, B, anonymous | **PASS** (manual real browser); automated script **NOT TESTED** |
+| Independent security review of `01e1391`, `a0429f6`, `a614640` and current code | **PASS** |
+| All regression commands + build + audit | **PASS** |
+| Deployment checklist and production-configuration check | **PASS** (documented; nothing deployed) |
+| Seven docs updated | **PASS** |
+
+### 8.6 What is still not proven
+
+- **Production disaster recovery**: the drill is local, same-host, 1.5k rows. No managed
+  snapshot, PITR, offsite copy, encryption or scheduler was tested.
+- **The automated browser test has not run** in this environment. The manual browser
+  evidence covers the same cases in Chromium, but it is not reproducible in CI yet.
+- **No hosted monitoring**: Prometheus rules and the Grafana dashboard remain untested
+  configuration; no alert has been delivered.
+- **No deployment**: HTTPS, managed PostgreSQL, shared upload volume, DNS, secure
+  cookies on the real origin and rollback are checklist items, not executed steps.
+- **No soak/load test in this pass**; the earlier short two-instance load test still
+  stands and is not a capacity ceiling.
+- **No production-sized restore**, so RTO/RPO numbers here are illustrative only.

@@ -10,7 +10,7 @@ This file tracks what the build genuinely does **not** do, so nothing is present
 
 ## Accounts and email
 
-- **Email delivery requires a provider.** With `RESEND_API_KEY` (or `EMAIL_API_URL`/`EMAIL_API_KEY`) verification and reset emails are sent. Without one, links are logged and — only outside production — returned as `devLink`.
+- **Email delivery requires a provider.** With `RESEND_API_KEY` (or `EMAIL_API_URL`/`EMAIL_API_KEY`) verification and reset emails are sent. Without one, the server logs only a masked recipient and the subject (never the link or token); outside production the link is returned as `devLink` when dev links are enabled.
 - **Links need a public origin behind a proxy.** Verification and reset links are built from `PUBLIC_BASE_URL`/`APP_ORIGIN`. When neither is set the request's `Host` header is used; behind a proxy that rewrites `Host` to an internal address (as the preview proxy does) the emailed link points at an unreachable host such as `http://10.90.0.8:3000`. Set both variables in every proxied environment, or `TRUST_PROXY=1` when the proxy also overwrites `X-Forwarded-*`. The server warns about this in production only.
 - There is no delivery queue, retry or bounce handling; a provider failure is surfaced to the caller.
 - **Accounts are usable without a verified email.** Verification is informational today; it is not required to host, bid, trade or post, and there is no "resend after N hours" throttling beyond the auth rate limit.
@@ -37,6 +37,7 @@ This file tracks what the build genuinely does **not** do, so nothing is present
 - **Bucket keys are hashed subjects** (`sha256(salt|subject)` truncated), so the table stores no raw IP, username, e-mail or token. This also means buckets cannot be inspected by address; only counts and expiry are visible.
 - **`RATE_LIMIT_SALT` must match on every instance** or counters will not be shared. It exists for test isolation and is empty by default.
 - **Per-address limits assume the proxy is configured.** `X-Forwarded-For` is honoured only with `TRUST_PROXY=1`; without it every request from behind a proxy shares one address bucket, and with it a misconfigured proxy lets a client pick its own bucket.
+- **WebSocket frames are capped at 64 KiB and compression is disabled.** The pre-authentication queue is bounded at 16 frames; a flood is closed with code 1009. Large messages are not supported by design; the protocol carries only small JSON frames.
 - Presence dots and typing indicators are not implemented at all.
 - The advisory lock guarantees one tick leader, but it is not a job queue; a leader crash is recovered when another instance retries (sub-second in practice).
 - **Polling is fallback-only.** A healthy, subscribed and synced socket stops the 3-second room poll completely; a browser run measured 0 room-state requests in 26 s while the auction advanced two lots on pushes. Fallback polling costs one request per client every 3 seconds (~20/min) and runs only while the socket is connecting, reconnecting, offline, refused or stale.
@@ -66,6 +67,7 @@ This file tracks what the build genuinely does **not** do, so nothing is present
 - Upload endpoints are authenticated and limited by shared counters (`UPLOAD_RATE_LIMIT` per account, `UPLOAD_IP_LIMIT` per address) and shared storage quotas (`UPLOAD_USER_FILES`, `UPLOAD_USER_BYTES`, `UPLOAD_TOTAL_FILES`, `UPLOAD_TOTAL_BYTES`).
 - **Public versus private images (migration 008).** Avatars and community post images are *public*: any visitor, including an anonymous one, may fetch the random `/uploads/<name>` URL because they appear on shared profile and feed surfaces. All other uploads are *private*: only their signed-in owner may fetch them, and the response is `private, no-store`. A private URL cannot be guessed into access, and a file with no database row is never served. There are no signed URLs, expiry, referrer checks or hot-link prevention for public files; treat a public image URL as shareable.
 - **Storage is local disk, so a shared quota does not make uploads multi-host safe.** With two instances behind a load balancer, a file written on instance A is not on instance B's disk unless `UPLOAD_DIR` is a shared volume. The quota and visibility rows are shared; the bytes are not.
+- **An already-painted private image stays visible in the current DOM until navigation.** No browser can retract pixels it has drawn. After logout, any new request (reload, Back, direct URL, `force-cache`, new `<img>`) is refused with 404 `no-store`, and no production screen keeps a private upload in the DOM after logout. Verified in Chromium; see [qa-review.md](qa-review.md) pass 5.
 
 ## AI analytics
 

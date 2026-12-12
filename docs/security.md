@@ -8,7 +8,8 @@ This describes the controls that are actually implemented and the review finding
 - Login accepts username or email. Unknown accounts still run one scrypt comparison against a fixed dummy hash, so response timing does not reveal whether an account exists.
 - Sessions are random 32-byte tokens in an `HttpOnly` cookie. **Only the SHA-256 hash of the token is stored** in `sessions`, so a database leak does not yield usable cookies.
 - Session lifetime is 7 days (`SESSION_DAYS`). Logout deletes the row; password reset deletes every session for that user.
-- Cookies: `SameSite=Lax` on HTTP/HTTPS same-site, `SameSite=None; Secure` when the request is HTTPS (for split hosting); `Path=/`, `HttpOnly`, `Max-Age`.
+- Cookies: `SameSite=Lax` on HTTP/HTTPS same-site, `SameSite=None; Secure` when the request is HTTPS (for split hosting); `Path=/`, `HttpOnly`, `Max-Age`. Logout deletes the cookie with the same `SameSite`/`Secure` attributes it was created with, so deletion is accepted from a cross-site API response.
+- A malformed percent-encoded cookie is treated as an invalid session (401/404), never as a server error.
 - Email verification and password reset use random 32-byte tokens. Only their SHA-256 hash is stored (`auth_tokens`), each token is single-use, verification expires in 24 h and reset in 1 h. Issuing a new token of the same kind invalidates the previous one.
 - Google OAuth uses the authorization-code flow with a signed, `HttpOnly`, 10-minute state cookie; the state is compared with `timingSafeEqual`.
 - Auth endpoints (register, login, reset request/complete) are rate-limited per IP: `AUTH_RATE_LIMIT` requests per `AUTH_RATE_WINDOW_MS` (default 30 per 5 minutes), with a bounded, expired-entry-pruned in-memory map.
@@ -23,6 +24,8 @@ This describes the controls that are actually implemented and the review finding
 - Files: uploads are served under `/uploads/<random>.<ext>` with `nosniff` and a `default-src 'none'; sandbox` policy; the resolver uses `path.basename` plus a filename allow-list, so traversal requests 404. Each row records `public` (avatars and post images, readable by anonymous visitors at an unguessable URL) or `private` (owner session only, `Cache-Control: private, no-store`); every denial is a uniform 404. The declared media type must match the file signature.
 - Uploads are quota-limited per account (`UPLOAD_RATE_LIMIT`, default 30 per hour) so one account cannot fill the volume.
 - Static server: an allowlist of `index.html`, `app.js`, `styles.css`, `pages.css` and `/images/**`. Everything else — source, migrations, dotfiles such as `.env`, `Dockerfile`, `render.yaml`, `vercel.json`, data directories — returns 404.
+- **Operational endpoints**: `/api/internal/metrics` requires `METRICS_TOKEN` (Bearer) or an `admin` session; `/api/health` and `/api/ready` are public by design and expose only feature flags, uptime, pool counts, listener state and writability — no secrets, queries or user data. They should still be limited to the probe/scraper at the proxy where possible.
+- **WebSocket input is bounded**: 64 KiB maximum frame, compression disabled, and at most 16 messages are queued before the session check settles (then the socket is closed 1009). The heartbeat revalidates session and membership with an overlap guard so a slow database cannot stack checks.
 
 ## Request integrity
 
@@ -44,7 +47,7 @@ This describes the controls that are actually implemented and the review finding
 - `audit_logs` records registration, login, email verification, password reset, posts, reports, groups, polls, moderation deletes and AI calls.
 - Community reports are unique per (post, user) so a single account cannot spam reports.
 - Chat and post lengths are constrained in the database and validated in the API.
-- General traffic rate limiting/WAF is expected at the proxy; the application only limits authentication attempts.
+- Application limits cover authentication, registration, verification, reset, room creation, bidding, chat, uploads and community posting through PostgreSQL, shared by every instance. General traffic limiting/WAF is still expected at the proxy for static assets and unauthenticated floods.
 
 ## Findings fixed during this review
 
@@ -70,6 +73,12 @@ This describes the controls that are actually implemented and the review finding
 | Provider HTTP calls had no timeout, so a hung provider could hang a request | `EMAIL_TIMEOUT_MS`, `OAUTH_TIMEOUT_MS` and `AI_TIMEOUT_MS` with explicit 504/`Provider timed out` results |
 | `ALLOW_DEV_LINKS=1` could expose verification/reset tokens in production | Forced off whenever `NODE_ENV=production` |
 | Forwarded `X-Forwarded-Proto` decided the cookie's `Secure` flag even without a trusted proxy | Only honoured with `TRUST_PROXY=1`, or from a TLS socket / HTTPS origin |
+| The WebSocket server accepted unbounded frame sizes and compressed untrusted input | `maxPayload: 64 KiB`, compression disabled; oversized frame closes with 1009 and is covered by `test:observability` |
+| Pre-authentication WebSocket messages were queued without a bound | Queue capped at 16 frames; further messages close the socket 1009 and increment a failure metric |
+| The development email fallback logged full recipient addresses and reset/verification links; provider error bodies were logged | Masked recipient and subject only; bodies drained and never logged; `test:providers` asserts the token is absent from logs |
+| Logout cleared the session cookie without the `SameSite=None; Secure` attributes used on HTTPS split hosting | Deletion mirrors the creation attributes via `clearSessionCookie(res, secure)` |
+| Malformed percent-encoding in the session cookie produced a 500 | `parseCookies()` ignores undecodable values; 401/404 as unauthenticated (regression test in `test:images`) |
+| Slow WebSocket heartbeat passes could overlap and consume pool connections | `revalidating` flag with `try/finally` skips an overlapping pass |
 
 ## Operational expectations
 

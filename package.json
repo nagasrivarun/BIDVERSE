@@ -24,6 +24,7 @@
     "test:headers": "node scripts/test-ratelimit-headers.mjs",
     "test:observability": "node scripts/test-observability.mjs",
     "test:recovery": "node scripts/test-recovery.mjs",
+    "test:browser": "node scripts/test-browser-cache.mjs",
     "test:all": "node scripts/test-api.mjs && node scripts/test-multiplayer.mjs && node scripts/test-features.mjs && node scripts/test-rls.mjs && node scripts/test-guards.mjs && node scripts/test-providers.mjs && node scripts/test-frontend.mjs && node scripts/test-cluster.mjs && node scripts/test-distributed.mjs && node scripts/test-images.mjs && node scripts/test-ratelimit-headers.mjs && node scripts/test-observability.mjs && node scripts/test-recovery.mjs",
     "test:rls": "node scripts/test-rls.mjs",
     "bench:queries": "node scripts/bench-queries.mjs",

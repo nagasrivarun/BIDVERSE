@@ -6,21 +6,32 @@ It is deliberately explicit about what has and has not been demonstrated.
 
 ## What has been demonstrated
 
-Last executed in the pass-3 milestone; **not re-run in pass 4**. The schema now has
-eight migrations (pass 4 added `008_upload_visibility.sql`), and the restore path has
-not been executed against that new column. Treat the drill result below as the
-previous build's evidence, and run the drill once more before relying on it.
+Last executed **12 December 2026** against the current schema (eight migrations,
+including `008_upload_visibility.sql`). Command:
+
+```bash
+DATABASE_URL=postgres://bidverse:bidverse@127.0.0.1:54329/bidverse \
+  DRILL_REPORT=/tmp/drill-report.json npm run db:drill
+```
 
 | Item | Status | Evidence |
 | --- | --- | --- |
-| Backup taken from the live database | **PASS** | 13,870 rows, 348.5 KiB gzip, SHA-256 recorded in the file |
-| Restore into a **separate** database | **PASS** | `bidverse_restore_20261211T06525`, never the active database |
-| Schema/migrations applied by the restore | **PASS** | `db/schema.sql` + 7 migrations at the time, including the `rate_limits`, `upload_usage` and `uploads` tables (008 now adds `uploads.visibility`) |
-| Users, teams, leagues, players, rooms, lots, bids, trades verified | **PASS** | Row counts equal for all 16 tables; 849 accounts, 30 teams, 25 leagues, 53 players, 314+ rooms, 4,218 bids |
-| Referential integrity | **PASS** | 0 orphans across lots→rooms/players, bids→rooms/users, members→rooms, trades→rooms |
-| Application starts against the restored database | **PASS** | `/api/health` 200, registration 201, room creation 201, room snapshot 200 |
-| Whole drill time (local, 13.9k rows) | **PASS** | 1.96 s wall clock |
+| Backup taken from the live database | **PASS** | 1,455 rows across 30 tables, 52,107 bytes gzip, backup 166 ms |
+| Integrity / checksum | **PASS** | SHA-256 `ea8c6f2716e578e42e56c7bdfd6c176a0e3d0f73b4398b84e008beea9f98e795` verified by the restore before any write |
+| Restore into a **separate** database | **PASS** | `bidverse_restore_20261212T06032`, created for the drill and dropped at the end; the active database was not written |
+| Schema/migrations applied by the restore | **PASS** | `db/schema.sql` + all 7 prior migrations; migration 008 column and visibility check constraint present after restore |
+| Upload metadata, ownership, visibility, quota | **PASS** | 44 files / 3,080 bytes in rows and on disk; visibility private 5 / public 39; 0 missing owners, 0 bad sizes/names; per-account and global quota match exactly |
+| Users, teams, leagues, players, rooms, bids, community | **PASS** | Row counts equal for every table; users 141, teams 30, leagues 8, players 53, rooms 44, bids 36, posts 17, sessions 145, lots 200, members 84 |
+| Referential integrity | **PASS** | 0 orphans across uploads, posts/comments/likes, trades, members, lots and bids; no upload without a live owner |
+| Application starts against the restored database | **PASS** | health 200, readiness 200 (database, listener, uploads writable), register 201, login 200 |
+| Authorized and denied image access after restore | **PASS** | restored public image 200 `public, max-age=86400` anonymously; restored private image 404 `no-store` anonymously; new avatar 200 |
+| Room creation and snapshot on the restored database | **PASS** | create 201, snapshot 200, `/api/me` without a cookie 401 |
+| Timing (local, same host) | **PASS** | backup 166 ms, restore 620 ms, whole drill 882 ms plus verification/boot |
 | Managed production backup service | **NOT TESTED** | No provider account; see "Local drill vs production service" |
+
+47 checks passed, 0 failed. The drill is not a production-sized test and both source
+and target live on the same host; treat it as proof of the procedure, not of disaster
+recovery.
 
 Reproduce it:
 
@@ -116,7 +127,7 @@ Recommended baseline for this application:
 | Retention | 7 daily, 4 weekly, 12 monthly; keep at least one restore-tested copy |
 | Where | Off the database host, encrypted, with access control and an audit trail |
 | RPO (data loss window) | With daily backups only: up to 24 h. With provider PITR: minutes. **Not zero** — there is no WAL archiving in this repository |
-| RTO (time to recover) | Measured locally: **~2 s** for 13.9k rows (backup + migrate + load + verify + boot). Production depends on data size, network and how fast the provider can provision a database; measure it in your environment |
+| RTO (time to recover) | Measured locally: **~0.9 s** for 1.5k rows (backup + migrate + load + verify), plus application boot. Production depends on data size, network and how fast the provider can provision a database; measure it in your environment |
 | Restore verification | Run `npm run db:drill` against a copy on a schedule (weekly is a reasonable start) and after every schema migration |
 
 Recovery procedure for an incident:

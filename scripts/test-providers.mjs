@@ -310,9 +310,14 @@ async function mailTests(mockBase) {
   console.log("\n# Email delivery (mocked)");
   const { mock } = mockState;
   const address = `mail_${suffix}@example.test`;
+  const RESET_SECRET = `reset-${suffix}-secret`;
 
   const consoleFallback = await captureLogs(() =>
-    loadWith("../server/mailer.js", {}).sendMail({ to: address, subject: "Hello", text: "Body" })
+    loadWith("../server/mailer.js", {}).sendMail({
+      to: address,
+      subject: "Reset",
+      text: `Use this link: https://app.example.test/reset?token=${RESET_SECRET}`,
+    })
   );
   expect(
     "no transport reports failure instead of pretending it was sent",
@@ -320,8 +325,10 @@ async function mailTests(mockBase) {
     JSON.stringify(consoleFallback.value)
   );
   expect(
-    "the console fallback prints the message for development",
-    consoleFallback.logs.some((line) => line.includes(address)),
+    "the console fallback logs a masked recipient and never the token link",
+    consoleFallback.logs.length > 0 &&
+      !consoleFallback.logs.some((line) => line.includes(address)) &&
+      !consoleFallback.logs.some((line) => line.includes(RESET_SECRET)),
     consoleFallback.logs.join("\n")
   );
 

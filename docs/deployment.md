@@ -106,7 +106,7 @@ Vercel serverless functions cannot host this WebSocket/tick server; do not attem
 
 ## Email (verification and password reset)
 
-Without a provider, links are printed to the server log and (outside production) returned as `devLink` when `ALLOW_DEV_LINKS=1`. In production `ALLOW_DEV_LINKS` is forced off, so configure one of:
+Without a provider, the server logs only a masked recipient and the subject — never the link or token. Outside production the link is returned as `devLink` when `ALLOW_DEV_LINKS=1`; in production that flag is forced off. Configure one of:
 
 - **Resend**: create an API key, verify your sending domain, set `RESEND_API_KEY` and `MAIL_FROM="BIDVERSE <no-reply@yourdomain.com>"`.
 - **Generic HTTP API**: `EMAIL_API_URL` (accepts JSON `{from,to,subject,text}` with a bearer token) and `EMAIL_API_KEY`.
@@ -216,7 +216,12 @@ The header correctness across two instances is tested by `npm run test:headers`.
 - [ ] `APP_ORIGIN` exactly matches the browser origin (scheme + host), or mutations will be rejected with 403.
 - [ ] `UPLOAD_DIR` on a persistent volume and writable by the process; `UPLOAD_RATE_LIMIT` suits your traffic.
 - [ ] Email provider configured and a verification email received; Google/AI keys only if wanted. Complete the live checklist in [provider-testing.md](provider-testing.md).
-- [ ] Backups configured **and a restore executed into a separate database**; retention and RPO agreed ([database-recovery.md](database-recovery.md)).
+- [ ] Backups configured **and a restore executed into a separate database**; retention and RPO agreed ([database-recovery.md](database-recovery.md)). The local drill is 47/47 but is not a managed-service test.
+- [ ] DNS points at the load balancer/proxy; certificate renewal is automated; HSTS considered after HTTPS is stable.
+- [ ] Every instance shares the same `UPLOAD_DIR` (network volume or object-backed mount), not container-local disk.
+- [ ] Session cookie is `Secure` on the real HTTPS origin (check DevTools → Application → Cookies).
+- [ ] Rollback image/commit and pre-deploy backup are identified and reachable.
+- [ ] `npm run db:drill` and the browser logout/cache test were run against this release; `npm run test:browser` still needs Playwright installed.
 - [ ] `RATE_LIMIT_SALT` identical on every instance; `PG_POOL_MAX` and PostgreSQL `max_connections` sized for one LISTEN connection plus the pool per instance.
 - [ ] Distributed limits reflect your traffic (start from `.env.example`: 30 logins/5 min per IP, 10 per account/15 min, 60 bids/min per manager per room, 30 uploads/h per account, 50 MB and 200 files per account).
 - [ ] A reverse-proxy rate limit / WAF is still worthwhile for unauthenticated floods (static assets, `/api/health`); application limits cover the sensitive endpoints listed above.
@@ -227,6 +232,36 @@ The header correctness across two instances is tested by `npm run test:headers`.
 - [ ] Verify the live origin in a browser: register, verify email, create a room, two sessions bid, pause/resume, trade, upload an image.
 
 - [ ] `TRUST_PROXY=1` only if a reverse proxy you control overwrites `X-Forwarded-*`.
+
+### Production configuration check (executed)
+
+A second instance was started locally with `NODE_ENV=production`, `TRUST_PROXY=1`,
+`APP_ORIGIN`/`PUBLIC_BASE_URL=https://bidverse.example`, a `SESSION_SECRET`,
+`METRICS_TOKEN`, and `ALLOW_DEV_LINKS=1` to prove the development shortcuts are off:
+
+| Check | Result |
+| --- | --- |
+| `/api/health`, `/api/ready` | 200, listener connected, database reachable |
+| Session cookie over forwarded HTTPS | `HttpOnly; SameSite=None; Secure; Max-Age=604800` |
+| Logout deletion cookie | `SameSite=None; Secure; Max-Age=0` (mirrors creation) |
+| Registration with `ALLOW_DEV_LINKS=1` in production | 201, response contains **no** `devLink` |
+| `/api/internal/metrics` without a token | 401; with `Bearer $METRICS_TOKEN` 200 |
+| `features` in `/api/health` | `{email:false, google:false, ai:false}` with no provider keys set |
+
+This proves the production code path starts and refuses development defaults; it does
+not replace a real HTTPS deployment.
+
+### Rollback
+
+1. Keep the previous image/commit and the last known-good environment variables.
+2. Deploy the previous image (do **not** reverse a migration that has already run;
+   migrations in this repository are additive).
+3. Point `DATABASE_URL` at the same database; if the new release changed data, restore
+   the pre-deploy backup into a new database and verify it before switching.
+4. Run `/api/health` and `/api/ready`, then a smoke test: sign in, open a room, load an
+   avatar and a private image. Check `server_shutdown_forced` and 5xx rates in the logs.
+5. Roll forward with a fix; do not run two schema versions against one database for
+   longer than the deploy window.
 
 Not included: DNS, TLS certificates, a hosted monitoring stack, alert delivery, CDN
 and a managed backup service. The application-side observability (structured logs,

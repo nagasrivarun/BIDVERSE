@@ -109,6 +109,18 @@ try {
   secondWs.ws.close();
   await sleep(150);
 
+  // A frame larger than the documented 64 KiB cap must be refused instead of
+  // buffered in memory.
+  const oversized = await new Promise((resolve) => {
+    const ws = new WebSocket(server.base.replace(/^http/, "ws") + "/ws", { headers: { cookie: client.cookie } });
+    ws.once("open", () => ws.send(JSON.stringify({ type: "subscribe", code: "P".padEnd(70000, "A") })));
+    ws.once("close", (code) => resolve(code));
+    ws.once("error", () => {});
+    setTimeout(() => resolve(null), 4000);
+  });
+  expect("an oversized WebSocket frame closes the socket", oversized === 1009, oversized);
+
+
   // Wait for at least one auction tick so its gauge has a sample.
   await sleep(700);
   const metrics = await scrape();

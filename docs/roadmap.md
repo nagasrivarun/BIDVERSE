@@ -1,11 +1,12 @@
 # BIDVERSE roadmap
 
-**Latest milestone (production readiness pass 4)**: anonymous image-access audit with a
-public/private upload policy, corrected rate-limit headers, structured logs, metrics,
-health/readiness and an operator runbook are shipped; see [qa-review.md](qa-review.md)
-section 7 and [observability.md](observability.md). The recommended next milestone is a
-real host plus a hosted monitoring/alerting stack and a managed backup service (P0 items
-1–3), not more features.
+**Latest milestone (production readiness pass 5, release gate)**: the backup/restore
+drill was re-run against migration 008 (47/47), a real-browser logout/cache audit
+passed, and a further security review fixed WebSocket frame/queue bounds, cookie
+deletion attributes, malformed-cookie handling and sensitive mail logging. All 838
+assertions pass; see [qa-review.md](qa-review.md) section 8. The recommended next
+milestone is still a real host plus a hosted monitoring/alerting stack and a managed
+backup service (P0 items 1–3), not more features. Nothing has been deployed.
 
 This roadmap is based on what the repository actually implements today: a vanilla
 SPA, a Node HTTP/WebSocket server, PostgreSQL, server-authoritative auctions with a
@@ -50,6 +51,8 @@ including tests and documentation.
   - `node scripts/migrate.mjs` runs cleanly against the production database (and is idempotent on a second run).
   - Provider snapshots or `pg_dump` run on a schedule; retention is documented.
   - A restore into a scratch database is performed once and the app boots against it.
+    (Done locally: 47/47 checks, migration 008, 1,455 rows. A production-sized restore
+    in the provider's environment is still required.)
   - Upload volume backup/restore is performed once as well.
 
 ### 3. GitHub remote and a green CI run
@@ -61,6 +64,7 @@ including tests and documentation.
 - **Acceptance criteria**:
   - A remote is configured and the branch is pushed (with the owner's authorization).
   - `.github/workflows/ci.yml` passes on Node 20 and 22, including `test:guards` and `test:providers`.
+    The workflow has still **not run**: the repository has no remote, so this remains a launch blocker.
   - Branch protection requires the workflow to pass before merge.
   - No secrets are required by the workflow.
 
@@ -95,7 +99,7 @@ including tests and documentation.
   ids, a protected Prometheus endpoint (HTTP latency/errors, WebSocket, listener,
   resync, pool, database, bids, tick drift, rate limits, uploads, process memory),
   liveness `/api/health` and readiness `/api/ready`, graceful shutdown, Prometheus
-  alert rules and a Grafana dashboard. Proven by `test:observability` (59) and
+  alert rules and a Grafana dashboard.   Proven by `test:observability` (60) and
   `test:recovery` (27).
 - **Still open**: deploy Prometheus/Grafana somewhere, wire the rules to a paging
   provider and test one delivery, add uptime checks from two regions, centralise logs,

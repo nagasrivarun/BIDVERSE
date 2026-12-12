@@ -243,6 +243,11 @@ try {
   const revokedPrivate = await fetch(base + privateImage.url, { headers: { cookie: freshCookie } });
   expect("a revoked session cannot read a private upload", revokedPrivate.status === 404, revokedPrivate.status);
 
+  const malformedCookie = await fetch(base + "/api/me", { headers: { cookie: "bv_session=%E0%A4%A" } });
+  expect("a malformed session cookie is a 401, not a server error", malformedCookie.status === 401, malformedCookie.status);
+  const malformedImage = await fetch(base + privateImage.url, { headers: { cookie: "bv_session=%E0%A4%A" } });
+  expect("a malformed cookie cannot read a private upload", malformedImage.status === 404, malformedImage.status);
+
   // Logout clears the cookie; public images stay available by design, private do not.
   const logout = await owner.call("/api/auth/logout", { method: "POST", body: {} });
   expect("logout succeeds", logout.status === 200, logout.status);

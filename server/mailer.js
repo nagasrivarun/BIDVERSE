@@ -1,6 +1,13 @@
 "use strict";
 const { config } = require("./config");
 
+// Logs must never carry a full email address: it is private user data.
+function maskAddress(value) {
+  const [local, domain] = String(value || "").split("@");
+  if (!domain) return "***";
+  return `${String(local).slice(0, 1)}***@${domain}`;
+}
+
 async function post(url, key, payload) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.mail.timeoutMs);
@@ -33,8 +40,9 @@ async function sendMail({ to, subject, text }) {
         text,
       });
       if (!res.ok) {
-        const detail = await res.text().catch(() => "");
-        console.error("[mail] Resend rejected the message", res.status, detail.slice(0, 300));
+        // Do not log the provider body: it can echo the recipient and message.
+        await res.text().catch(() => "");
+        console.error("[mail] Resend rejected the message", res.status);
         return { sent: false, transport: "resend", reason: `Provider returned ${res.status}` };
       }
       return { sent: true, transport: "resend" };
@@ -71,8 +79,10 @@ async function sendMail({ to, subject, text }) {
     }
   }
 
-  // Development fallback: print the message so the flow is testable without a provider.
-  console.log(`[mail:console] to=${to} subject=${subject}\n${text}`);
+  // Development fallback. The message body carries verification and password
+  // reset tokens, so it must never reach the server log; the API returns a
+  // dedicated devLink when dev links are enabled instead.
+  console.log(`[mail:console] suppressed (no transport): to=${maskAddress(to)} subject=${subject}`);
   return { sent: false, transport: "console", reason: "No email transport configured" };
 }
 

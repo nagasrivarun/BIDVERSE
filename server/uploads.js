@@ -174,7 +174,10 @@ async function storeImage(pool, userId, dataUrl, { visibility = "private", kind 
     // temporary outage, not as an internal error, and must never fall through
     // to an unaccounted write.
     if (e instanceof ApiError) throw e;
-    throw new ApiError(503, "Image storage is temporarily unavailable. Try again later.");
+    const unavailable = new ApiError(503, "Image storage is temporarily unavailable. Try again later.");
+    // Kept off the response; logged by the API layer for diagnosis.
+    unavailable.cause = e;
+    throw unavailable;
   }
   const name = `${Date.now().toString(36)}-${crypto.randomBytes(16).toString("hex")}.${fileKind.ext}`;
   const file = path.join(DIR, name);

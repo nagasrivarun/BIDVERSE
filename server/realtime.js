@@ -57,7 +57,15 @@ async function subscriptionValid(pool, userId, code, sessionHash) {
 
 function attachRealtime(server, pool) {
   poolRef = pool;
-  wss = new WebSocketServer({ server, path: "/ws" });
+  wss = new WebSocketServer({
+    server,
+    path: "/ws",
+    // A room frame is a few kilobytes. Capping the frame protects memory before
+    // and after authentication, and compression is off to avoid a CPU/zip-bomb
+    // surface on untrusted input.
+    maxPayload: 64 * 1024,
+    perMessageDeflate: false,
+  });
   if (!wsCollectorRegistered) {
     wsCollectorRegistered = true;
     metrics.collector("websockets", () => {
@@ -158,6 +166,17 @@ function attachRealtime(server, pool) {
 
     ws.on("message", (raw) => {
       if (!ws.userId) {
+        // Messages that arrive before the session check settles are queued, but
+        // the queue is bounded: an unauthenticated flood must not grow memory.
+        if (queue.length >= 16) {
+          metrics.inc("bidverse_ws_connection_failures_total", { reason: "flood" });
+          try {
+            ws.close(1009, "Too many messages before authentication");
+          } catch {
+            /* already closing */
+          }
+          return;
+        }
         queue.push(raw);
         return;
       }
@@ -193,31 +212,39 @@ function attachRealtime(server, pool) {
   // Protocol heartbeat: terminate connections whose pong never came back, and
   // revalidate session + membership for every subscribed socket. This is what
   // stops a removed member or a logged-out session from keeping a live feed.
+  let revalidating = false;
   const heartbeat = setInterval(async () => {
-    for (const ws of wss ? wss.clients : []) {
-      if (ws.isAlive === false) {
-        ws.terminate();
-        continue;
-      }
-      ws.isAlive = false;
-      try {
-        ws.ping();
-      } catch {
-        /* ignore a socket that closed mid-loop */
-      }
-      if (!ws.userId || !ws.roomCode) continue;
-      try {
-        if (!(await subscriptionValid(pool, ws.userId, ws.roomCode, ws.sessionHash))) {
-          ws.roomCode = null;
-          ws.roomRev = null;
-          if (ws.readyState === 1) {
-            ws.send(JSON.stringify({ type: "revoked", message: "Your access to this room ended" }));
-          }
+    // A slow database must not let heartbeat passes overlap and pile up queries.
+    if (revalidating) return;
+    revalidating = true;
+    try {
+      for (const ws of wss ? wss.clients : []) {
+        if (ws.isAlive === false) {
           ws.terminate();
+          continue;
         }
-      } catch {
-        /* a database hiccup must not kill a healthy subscriber */
+        ws.isAlive = false;
+        try {
+          ws.ping();
+        } catch {
+          /* ignore a socket that closed mid-loop */
+        }
+        if (!ws.userId || !ws.roomCode) continue;
+        try {
+          if (!(await subscriptionValid(pool, ws.userId, ws.roomCode, ws.sessionHash))) {
+            ws.roomCode = null;
+            ws.roomRev = null;
+            if (ws.readyState === 1) {
+              ws.send(JSON.stringify({ type: "revoked", message: "Your access to this room ended" }));
+            }
+            ws.terminate();
+          }
+        } catch {
+          /* a database hiccup must not kill a healthy subscriber */
+        }
       }
+    } finally {
+      revalidating = false;
     }
   }, REVALIDATE_MS);
   wss.on("close", () => clearInterval(heartbeat));

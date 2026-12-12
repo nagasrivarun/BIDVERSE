@@ -30,17 +30,31 @@ Each suite registers many accounts from one IP, so running all of them several t
 | `npm run test:rls` | 10 | **10 passed · 0 failed** |
 | `npm run test:guards` | 79 | **79 passed · 0 failed** |
 | `npm run test:providers` | 73 | **73 passed · 0 failed** |
-| `npm run test:frontend` | 157 | **157 passed · 0 failed** |
+| `npm run test:frontend` | 158 | **158 passed · 0 failed** |
 | `npm run test:cluster` | 76 | **76 passed · 0 failed** |
 | `npm run test:distributed` | 46 | **46 passed · 0 failed** |
-| `npm run test:images` | 53 | **53 passed · 0 failed** |
+| `npm run test:images` | 55 | **55 passed · 0 failed** |
 | `npm run test:headers` | 34 | **34 passed · 0 failed** |
-| `npm run test:observability` | 59 | **59 passed · 0 failed** |
+| `npm run test:observability` | 60 | **60 passed · 0 failed** |
 | `npm run test:recovery` | 27 | **27 passed · 0 failed** |
-| `npm run db:drill` | 26 checks | **26 passed · 0 failed** (last executed in the previous milestone; not re-run here) |
-| `npm run lint` | 44 files + 7 migrations | passed |
+| `npm run db:drill` | 47 checks | **47 passed · 0 failed** (migration 008 schema, re-run in this milestone) |
+| `npm run lint` | 45 files + 7 migrations | passed |
+| `npm audit --omit=dev --audit-level=high` | — | 0 vulnerabilities |
+| `npm run build` | — | built `public/` |
+| `npm run test:browser` | 14 checks | **NOT TESTED here** — Playwright is not installed; the same checks were run manually in a real Chromium (see [qa-review.md](qa-review.md) pass 5) |
 
-Total: **834 assertions passing** (677 server-side + 157 frontend) from this run.
+Total: **838 assertions passing** (680 server-side + 158 frontend) from this run,
+plus 47 restore-drill checks. The browser regression script is committed but was
+not executed in this environment; it skips with an explicit message when Playwright
+is absent. To run it:
+
+```bash
+npm install --no-save playwright && npx playwright install chromium
+BASE_URL=http://127.0.0.1:3000 DATABASE_URL=... npm run test:browser
+```
+
+It creates two accounts and one private image in the target database, so point it at
+a test server, not production.
 `npm run test:all` runs all thirteen suites in sequence. `test:guards`,
 `test:providers`, `test:cluster`, `test:distributed`, `test:images`, `test:headers`,
 `test:observability` and `test:recovery` start their own server instances on ports
@@ -448,13 +462,14 @@ workspace, and the findings they support are written up in
 
 ## 10. Continuous integration
 
-`.github/workflows/ci.yml` runs on every push and pull request (Node.js 20 and 22). It installs from the lockfile, runs `npm run lint` and `npm run migrate` against a disposable PostgreSQL 16 service container, starts the server, waits for `/api/health`, runs all nine suites (`test`, `test:multiplayer`, `test:features`, `test:rls`, `test:guards`, `test:providers`, `test:frontend`, `test:cluster`, `test:distributed`), runs the backup/restore drill (`db:drill`), builds the static SPA with `API_ORIGIN`, and runs `npm audit --omit=dev --audit-level=high`. The job-level environment raises the shared per-address limits and sets `RATE_LIMIT_SALT=ci`, because several suites register and upload from `127.0.0.1`.
+`.github/workflows/ci.yml` runs on every push and pull request (Node.js 20 and 22). It installs from the lockfile, runs `npm run lint` and `npm run migrate` against a disposable PostgreSQL 16 service container, starts the server, waits for `/api/health`, runs the full suite list (`test`, `test:multiplayer`, `test:features`, `test:rls`, `test:guards`, `test:providers`, `test:frontend`, `test:cluster`, `test:distributed`, `test:images`, `test:headers`, `test:observability`, `test:recovery`), runs the backup/restore drill (`db:drill`), builds the static SPA with `API_ORIGIN`, and runs `npm audit --omit=dev --audit-level=high`. The job-level environment raises the shared per-address limits and sets `RATE_LIMIT_SALT=ci`, because several suites register and upload from `127.0.0.1`.
 
 No repository secrets are needed. The workflow covers the same tests as a local run; it does not exercise external providers (email, Google OAuth, AI) because those need real credentials. A green run proves the code builds and the suites pass — it is not a deployment.
 
 ## Known test gaps
 
 - No automated visual regression and no Lighthouse or axe audit. The latest review measured accessible names, landmarks, heading count, focus outlines and contrast in the page, but that is not a substitute for an audit tool.
+- **`npm run test:browser` is not part of CI and was not executed in this environment** (Playwright/browser binaries are not installed). It skips with an explicit message. The same logout/cache assertions were executed manually in a real Chromium; see [qa-review.md](qa-review.md) pass 5.
 - No browser tests in CI: the frontend suite tests the shipped helpers, not rendered layout. Layout was checked manually at eight viewport widths (1440, 1280, 768, 720, 600, 430, 390 and 360 px) on Analytics, and at 768/720/600/430/360 px on Community; Players, My Teams, Leaderboard and the room were re-checked at 600, 390 and 360 px. Other screens were not re-measured in this pass.
 - The targeted room updater is tested at the helper level (region patch, focus restore) and observed in one browser session; no automated browser test drives two clients against a live lot.
 - No load/performance test of the 500 ms tick with many concurrent rooms.

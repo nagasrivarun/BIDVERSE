@@ -36,7 +36,13 @@ function parseCookies(header) {
   for (const part of String(header || "").split(";")) {
     const i = part.indexOf("=");
     if (i < 0) continue;
-    out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    const name = part.slice(0, i).trim();
+    try {
+      out[name] = decodeURIComponent(part.slice(i + 1).trim());
+    } catch {
+      // A malformed percent-encoding is an invalid cookie, not a server error.
+      continue;
+    }
   }
   return out;
 }
@@ -48,8 +54,14 @@ function setSessionCookie(res, token, maxAgeMs = SESSION_MS, secure = false) {
   );
 }
 
-function clearSessionCookie(res) {
-  res.setHeader("Set-Cookie", `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+function clearSessionCookie(res, secure = false) {
+  // Mirror the attributes used when the session was created. In a split
+  // deployment the cookie is SameSite=None; Secure, so the deletion must be
+  // accepted from that cross-site response as well.
+  res.setHeader(
+    "Set-Cookie",
+    `${COOKIE}=; Path=/; HttpOnly; ${secure ? "SameSite=None; Secure" : "SameSite=Lax"}; Max-Age=0`
+  );
 }
 
 async function createSession(pool, req, res, userId) {
@@ -63,7 +75,7 @@ async function createSession(pool, req, res, userId) {
 async function destroySession(pool, req, res) {
   const token = parseCookies(req.headers.cookie)[COOKIE];
   if (token) await pool.query("delete from sessions where token=$1", [hashSessionToken(token)]).catch(() => {});
-  clearSessionCookie(res);
+  clearSessionCookie(res, isSecureRequest(req));
 }
 
 async function currentUser(pool, req) {
