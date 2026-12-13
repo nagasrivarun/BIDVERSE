@@ -1,6 +1,6 @@
 # Independent review, browser QA and follow-up planning
 
-This file records five review passes. The latest (pass 5, release gate) was performed
+This file records six review passes. The latest (pass 6, AI intelligence layer) was performed
 on branch `freebuff/72ceeff9fac22dbea7c90141` starting from commit `a614640`, with the
 fixes described below. It covers the repository as it actually is: a vanilla SPA
 (`app.js`), a Node HTTP/WebSocket server (`server.js`, `server/*.js`), PostgreSQL
@@ -903,3 +903,86 @@ Total: **838 assertions** (680 server-side + 158 frontend).
 - **No soak/load test in this pass**; the earlier short two-instance load test still
   stands and is not a capacity ceiling.
 - **No production-sized restore**, so RTO/RPO numbers here are illustrative only.
+
+---
+
+## 9. AI intelligence pass 6: RAG, citations and a bounded agent
+
+Scope: add a provenance-aware knowledge store, a read-only iterative agent and ten
+analyst modes without changing the auction engine. Full design in
+[ai-architecture.md](ai-architecture.md).
+
+### 9.1 What was added
+
+- Migration 009: `knowledge_documents`, `knowledge_chunks` (generated full-text
+  vector, jsonb embeddings), `ai_runs`, `ai_usage`.
+- `server/ai/knowledge.js`: validation, provenance, chunking, local hashed vectors,
+  optional neural embeddings, access-filtered hybrid retrieval, freshness and room
+  history generation.
+- `server/ai/agent.js`: ten modes, retrieval, evidence wrappers, strict JSON
+  validation, bounded refinement, daily budgets and audit.
+- `server/ai/provider.js`: OpenAI-compatible call with timeout and cost estimate.
+- API: `/api/ai/status`, `/search`, `/sources`, `/analyze`; admin ingest/delete.
+- UI: AI Analyst page with citations, freshness, evidence labels, gaps, demo badge
+  and a read-only notice.
+
+### 9.2 Security review
+
+| Area | Result |
+| --- | --- |
+| Room/private retrieval | Enforced in SQL after a membership check; 403 for a non-member room; private owner-only |
+| Prompt injection | Instruction-like evidence is flagged; the model is told it is untrusted; the answer cannot repeat the instruction or leak the test canary/key |
+| Secret exposure | No key, cookie, email, chat or password hash is sent or logged; output validator rejects secret-like strings |
+| Output validation | Unknown citations, unknown claim kinds, missing markers and malformed JSON are rejected; fallback is labelled `partial` |
+| Mutation | No AI mutation tool; proposed actions are non-executable; AI cannot bypass auction validation |
+| Cost/abuse | Iteration, time, token, daily call/token/cost and shared rate limits; atomic daily reservation |
+| Audit | Every run recorded in `ai_runs`; admin changes in `audit_logs` |
+
+No Critical or High finding remains open.
+
+### 9.3 Evidence
+
+| Command | Result |
+| --- | --- |
+| `npm run lint` | 49 JS files + 8 migrations, passed |
+| `npm run test:ai` | 66 passed · 0 failed |
+| `npm run test:frontend` | 166 passed · 0 failed (8 new AI page checks) |
+| Other 12 suites | 680 passed · 0 failed (total 912) |
+| `npm run db:drill` | 47 checks passed · 0 failed, including the new AI tables |
+| `npm run build` | built `public/` |
+| `npm audit --omit=dev --audit-level=high` | 0 vulnerabilities |
+| Chromium AI page | Ten modes, 53 players, demo banner, cited answer, evidence labels, 6 sources, read-only notice, no overflow at 432 px |
+
+### 9.4 What is still not proven
+
+- **No real provider call.** Demo mode and a local mock only; real quality, latency
+  and cost are unmeasured.
+- **No neural embedding test.** The local hashed vector is the tested default; the
+  optional OpenAI embedding path is wired but not exercised with a real endpoint.
+- **The player statistics are demo data.** They are labelled, not official records.
+- **No pgvector.** Retrieval scans at most 400 accessible chunks in Node; suitable for
+  this corpus, not a vector-database scale claim.
+- **No multi-turn chat, user uploads or background re-index.**
+- **No purchased service or deployment.**
+
+One regression was exposed and fixed: the full-text generated column broke logical
+restore. `db-restore` now excludes generated columns and the drill passes again.
+
+### 9.5 Independent review of the AI layer (pass 6a)
+
+A second review traced the implementation instead of the documentation. It found
+and fixed these issues before the commit:
+
+| Severity | Finding | Fix | Test |
+| --- | --- | --- | --- |
+| High | Daily tokens and cost were checked only at the end of a run. Concurrent runs could all pass admission and exceed both caps. | One atomic upsert now reserves calls, 5,000 prompt tokens plus maximum completion tokens, and estimated cost. Actual usage replaces the reservation at finish. | `test:ai`: two concurrent 40k reservations with a 60k cap, one succeeds |
+| High | Demo fallback substituted the top citation when the exact player or room document was absent, so a claim could point at an unrelated source. | Exact-slug lookup only; a missing document produces no claim or a labelled gap. Room totals now cover every sold lot, not the top 60 list. | `test:ai`: player and room claims assert the exact cited slug |
+| Medium | Secret and injection checks covered the answer but not claim text or gaps. | The validator scans claims and gaps for the same patterns and rejects the output. | `test:ai`: secret text in a claim fails validation |
+| Medium | Research summaries used the research date as a publication date. One unsupported product claim and an unused source were present. | Undated vendor summaries now say `undated`, list their sources and give the research date; the unsupported claim and source were removed. The IPL URL was replaced with the verified article. | Source review; no code test |
+| Low | Custom league slugs can collide, and catalogue changes are only re-indexed at boot. | Documented; boot re-index is checksum-based. A production corpus needs a background re-index worker. | Not tested |
+
+The review also confirmed: API keys never reach the browser bundle or status JSON;
+room evidence is only retrieved after a membership check; the SQL predicate scopes
+public, authenticated, room and private documents; the agent has no mutation tool;
+model output cannot contain unvalidated citation ids; provider failures return no
+invented text; and logs contain no prompt, key or session data.

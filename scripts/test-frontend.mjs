@@ -280,6 +280,16 @@ check("the role bar switches from height to width on a phone", /\.bar-track\.tal
 check("KPI values wrap instead of overflowing a small card", /\.kpi b,\s*\.kpi small \{ overflow-wrap: anywhere; \}/.test(PAGES_CSS));
 check("a single lower panel can take the full analytics row", PAGES_CSS.includes(".span3 { grid-column: 1 / -1; }"));
 
+/* --------------------------- 8b. AI analyst page */
+check("the AI analyst is a real route", APP.includes("ai: renderAI") && APP.includes("async function renderAI()"));
+check("the AI analyst posts to the bounded agent endpoint", APP.includes('request("/api/ai/analyze"') && APP.includes("mode, question, roomCode"));
+check("AI answers label facts, estimates and opinions", APP.includes("historical_fact: { label: \"Historical fact\"") && APP.includes("statistical_estimate: { label: \"Statistical estimate\"") && APP.includes("ai_opinion: { label: \"AI opinion\""));
+check("AI citations show provenance, freshness and injection warnings", APP.includes('class="ai-fresh ai-fresh-') && APP.includes("This source contains text that looks like an instruction") && APP.includes("c.publishedAt"));
+check("the AI page states it is read-only", APP.includes("no tool that can bid, trade, release, post or change account data"));
+check("demo mode is labelled in the AI page", APP.includes('status.demo ? "Demo mode"') && APP.includes("no model call"));
+check("AI results are escaped, not injected as HTML", APP.includes('class="ai-answer">${esc(r.answer)}'));
+check("the AI analyst has mobile styles", /@media\(max-width:719\.98px\)\{\.ai-form-row\{grid-template-columns:1fr\}/.test(PAGES_CSS));
+
 /* ------------------------ 9. community lists on a phone */
 
 check("community actions carry accessible names", APP.includes('aria-label="${p.liked ? "Unlike" : "Like"} ${esc(p.title)}') && APP.includes('aria-label="Read ${esc(p.title)}') && APP.includes('aria-label="Report ${esc(p.title)}"'));

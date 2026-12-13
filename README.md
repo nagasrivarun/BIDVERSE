@@ -24,7 +24,8 @@ Every page reads data from PostgreSQL, and every auction decision (bids, timers,
 | Custom league creation with squad rules | Working; uses the seeded franchises of the chosen sport |
 | Profile photos and community post images | Working: magic-byte validation, 1.5 MB limit, served with `nosniff` |
 | Post-auction release/refund | Working when the auction is not live |
-| Analytics + AI insights | Deterministic analytics always; AI text only when `OPENAI_API_KEY` is set |
+| Analytics + AI insights | Deterministic analytics always; optional legacy AI text when a provider is set |
+| AI Analyst: RAG, citations, ten modes, bounded agent | Working; runs in labelled demo mode with no key, provider mode when configured. Read-only, no auction mutation tools |
 | Leaderboard, notifications, player catalogue with demo stats | Working, computed from the database |
 | Community posts/likes/comments/report/delete, groups, polls, events, audit log | Working |
 | Row Level Security policies | Applied and verified against a non-owner role (see [docs/rls.md](docs/rls.md)) |
@@ -90,7 +91,10 @@ Copy `.env.example`. Everything is optional for local development; production ne
 | `RATE_LIMIT_SALT` | Optional namespace for hashed rate-limit buckets; must match on every instance (empty by default) |
 | `RESEND_API_KEY`, `MAIL_FROM` | Email delivery (or `EMAIL_API_URL` + `EMAIL_API_KEY`) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in |
-| `OPENAI_API_KEY`, `AI_MODEL`, `AI_BASE_URL` | AI analytics |
+| `OPENAI_API_KEY`, `AI_MODEL`, `AI_BASE_URL` | Optional AI provider; without a key the AI Analyst uses labelled demo mode |
+| `AI_DEMO_MODE`, `AI_MAX_ITERATIONS`, `AI_DAILY_CALLS`, `AI_DAILY_TOKENS`, `AI_DAILY_COST_USD` | AI budgets: force demo, iteration/time/token/cost caps |
+| `AI_RATE_LIMIT`, `AI_IP_LIMIT` | Shared AI request limit per account (30/hour) and per address (60/hour) |
+| `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_API_KEY` | `local` hashed vectors (free default) or `openai` neural embeddings |
 | `EMAIL_TIMEOUT_MS`, `OAUTH_TIMEOUT_MS`, `AI_TIMEOUT_MS` | Provider request timeouts (defaults 10 s / 15 s / 20 s) |
 | `RESEND_API_URL`, `GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`, `GOOGLE_USERINFO_URL` | Optional endpoint overrides, used by the mocked provider suite |
 | `TICK_LEADERSHIP` | Advisory-lock timer leadership (default on) |
@@ -112,7 +116,11 @@ server/realtime.js                          authenticated WebSocket subscription
 server/bus.js                               cross-instance LISTEN/NOTIFY fan-out and recovery
 server/tokens.js, mailer.js, oauth.js       verification/reset tokens, email, Google OAuth
 server/uploads.js                           image validation + storage + serving
-server/ai.js                                optional AI analytics (no fabricated fallback)
+server/ai.js                                optional legacy AI analytics (no fabricated fallback)
+server/ai/knowledge.js                      provenance, chunking, embeddings, access-filtered retrieval
+server/ai/provider.js                       OpenAI-compatible call, timeouts, cost estimate
+server/ai/agent.js                          ten modes, bounded loop, validation, audit
+knowledge/*.md                              public/app sources with front-matter provenance
 server/leader.js                            PostgreSQL advisory-lock tick leadership
 server/config.js                            environment parsing + production warnings
 db/schema.sql, db/migrations/*.sql          schema, features, RLS policies
@@ -128,6 +136,9 @@ docker-compose.yml, Dockerfile             self-hosted stack: PostgreSQL + migra
 
 - Core: `users`, `sessions`, `auth_tokens`, `teams`, `players`, `leagues`, `league_teams`, `rooms`, `room_members`, `room_lots`, `bids`, `messages`, `trades`.
 - Community: `community_posts` (with `image_path`), `community_comments`, `community_likes`, `community_reports`, `community_groups`, `community_group_members`, `community_polls`, `community_poll_options`, `community_poll_votes`, `community_events`, `community_event_registrations`, `achievements`, `audit_logs`.
+- AI: `knowledge_documents` (provenance + visibility), `knowledge_chunks` (text, jsonb embedding, full-text index), `ai_runs` (audit), `ai_usage` (daily budgets).
+
+AI design, sources, cost controls and limitations: [docs/ai-architecture.md](docs/ai-architecture.md). Competitive research and auction workflow: [docs/competitive-analysis.md](docs/competitive-analysis.md), [docs/auction-workflow.md](docs/auction-workflow.md).
 - `room_lots` is the single source of truth for ownership: `pending`, `sold` (buyer + price) or `unsold`. A lot cannot be sold twice because it is updated once inside a transaction holding `select … for update` on the room.
 
 ## Auction and trading rules (server-enforced)

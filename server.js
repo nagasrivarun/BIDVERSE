@@ -11,6 +11,7 @@ const { serveUpload, ensureDir } = require("./server/uploads");
 const { startJanitor } = require("./server/ratelimit");
 const leader = require("./server/leader");
 const { config, validateConfig } = require("./server/config");
+const knowledge = require("./server/ai/knowledge");
 const { log } = require("./server/log");
 const metrics = require("./server/metrics");
 
@@ -92,6 +93,14 @@ metrics.registerProcessCollector();
   validateConfig();
   await ensureDir();
   const pool = await bootDatabase();
+  // Seed public sources, the demo catalogue and league rules. Idempotent by
+  // checksum; a failure must not stop the auction server from starting.
+  try {
+    const seeded = await knowledge.seedAll(pool);
+    log.info("knowledge_seeded", seeded);
+  } catch (e) {
+    log.error("knowledge_seed_failed", { errorCategory: "ai", errorMessage: e.message });
+  }
   const server = http.createServer(async (req, res) => {
     const started = process.hrtime.bigint();
     req.requestId = requestIdFor(req);

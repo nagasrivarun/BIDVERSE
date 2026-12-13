@@ -98,10 +98,25 @@ async function main() {
     for (const name of sequence) {
       const table = dump.tables.find((t) => t.name === name);
       if (!table) continue;
+      // Generated columns (for example the knowledge chunk search vector) are
+      // derived by PostgreSQL and cannot be inserted. Build an explicit column
+      // list so a dump stays restorable when a generated column is added.
+      const { rows: columnRows } = await client.query(
+        `select column_name from information_schema.columns
+          where table_schema='public' and table_name=$1 and is_generated='NEVER'
+          order by ordinal_position`,
+        [name]
+      );
+      const columns = columnRows.map((r) => r.column_name);
+      if (!columns.length) continue;
+      const quoted = columns.map((c) => `"${c}"`).join(", ");
+      const selected = columns.map((c) => `r."${c}"`).join(", ");
       for (let i = 0; i < table.rows.length; i += 200) {
         const chunk = table.rows.slice(i, i + 200);
         await client.query(
-          `insert into "${name}" select (jsonb_populate_record(null::"${name}", u.j::jsonb)).* from unnest($1::text[]) as u(j)`,
+          `insert into "${name}" (${quoted})
+           select ${selected} from unnest($1::text[]) as u(j)
+           cross join lateral jsonb_populate_record(null::"${name}", u.j::jsonb) r`,
           [chunk]
         );
       }

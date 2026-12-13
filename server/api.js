@@ -7,6 +7,8 @@ const community = require("./community");
 const trades = require("./trade");
 const uploads = require("./uploads");
 const ai = require("./ai");
+const knowledge = require("./ai/knowledge");
+const agent = require("./ai/agent");
 const oauth = require("./oauth");
 const tokens = require("./tokens");
 const { sendMail } = require("./mailer");
@@ -638,6 +640,131 @@ async function handleApi(pool, notify, req, res, url) {
       if (!data.hasData) throw new ApiError(409, "Join an auction and buy players before asking for AI insights");
       const result = await ai.insights(data);
       await community.audit(pool, viewer.id, "analytics.ai", { model: result.model, code: data.room.code });
+      json(res, 200, result);
+      return true;
+    }
+
+    /* ---------------- RAG knowledge and controlled agent ---------------- */
+    if (path === "/api/ai/status" && method === "GET") {
+      json(res, 200, {
+        enabled: true,
+        demo: config.features.aiDemo,
+        demoReason: config.features.aiDemo
+          ? config.ai.demoForced
+            ? "AI_DEMO_MODE is set"
+            : "No AI provider key is configured"
+          : null,
+        provider: config.features.aiDemo ? "demo" : "openai-compatible",
+        model: config.features.aiDemo ? "deterministic-demo-v1" : config.ai.model,
+        embeddings: {
+          provider: config.ai.embeddingProvider === "openai" ? config.ai.embeddingModel : knowledge.LOCAL_MODEL,
+          semantic: config.ai.embeddingProvider === "openai" && Boolean(config.ai.embeddingKey),
+        },
+        readOnly: true,
+        allowedTools: agent.ALLOWED_TOOLS,
+        limits: {
+          maxIterations: config.ai.maxIterations,
+          dailyCalls: config.ai.dailyCalls,
+          dailyTokens: config.ai.dailyTokens,
+          dailyCostUsd: config.ai.dailyCostUsd,
+        },
+        modes: Object.entries(agent.MODES).map(([id, m]) => ({ id, label: m.label, players: m.players, needsRoom: m.needsRoom })),
+      });
+      return true;
+    }
+
+    if (path === "/api/ai/sources" && method === "GET") {
+      let sources;
+      try {
+        sources = await knowledge.listSources(pool, viewer.id, url.searchParams.get("room") || null);
+      } catch (e) {
+        throw new ApiError(e.status || 500, e.message);
+      }
+      json(res, 200, { sources });
+      return true;
+    }
+
+    if (path === "/api/ai/knowledge/search" && method === "POST") {
+      await limits.enforceMany(pool, res, [
+        { key: "aiUser", subject: viewer.id },
+        { key: "aiIp", subject: limits.clientIp(req) },
+      ]);
+      const body = await readBody(req);
+      const query = String(body.query || "").trim();
+      if (query.length < 3) throw new ApiError(422, "Enter a search query of at least 3 characters");
+      let result;
+      try {
+        result = await knowledge.search(pool, {
+          query,
+          userId: viewer.id,
+          roomCode: body.roomCode || null,
+          limit: Math.min(10, Math.max(1, Number(body.limit) || 6)),
+        });
+      } catch (e) {
+        throw new ApiError(e.status || 500, e.message);
+      }
+      json(res, 200, { ...result, query, readOnly: true });
+      return true;
+    }
+
+    if (path === "/api/ai/analyze" && method === "POST") {
+      await limits.enforceMany(pool, res, [
+        { key: "aiUser", subject: viewer.id },
+        { key: "aiIp", subject: limits.clientIp(req) },
+      ]);
+      const body = await readBody(req);
+      if (!agent.MODES[body.mode]) throw new ApiError(422, "Unknown analysis mode");
+      if (body.roomCode) {
+        const room = await knowledge.resolveRoom(pool, body.roomCode, viewer.id);
+        if (room.error) throw new ApiError(room.status, room.error);
+      }
+      const result = await agent.runAgent(pool, {
+        user: viewer,
+        mode: body.mode,
+        question: body.question,
+        playerIds: Array.isArray(body.playerIds) ? body.playerIds : [],
+        roomCode: body.roomCode || null,
+      });
+      await community.audit(pool, viewer.id, "ai.agent", {
+        runId: result.id,
+        mode: result.mode,
+        status: result.status,
+        iterations: result.iterations,
+        citations: result.citations.length,
+        demo: result.demo,
+      });
+      json(res, 200, result);
+      return true;
+    }
+
+    if (path === "/api/admin/ai/knowledge" && method === "POST") {
+      if (viewer.role !== "admin") throw new ApiError(403, "Admin role required");
+      const body = await readBody(req);
+      let roomId = null;
+      if (body.roomCode) {
+        const resolved = await knowledge.resolveRoom(pool, body.roomCode, viewer.id);
+        if (resolved.error) throw new ApiError(resolved.status, resolved.error);
+        roomId = resolved.room.id;
+      }
+      try {
+        const result = await knowledge.ingestDocument(pool, {
+          ...body,
+          room_id: roomId,
+          owner_id: body.visibility === "private" ? viewer.id : null,
+        });
+        await community.audit(pool, viewer.id, "ai.knowledge_ingest", { slug: result.slug, chunks: result.chunks });
+        json(res, 201, result);
+      } catch (e) {
+        throw new ApiError(422, e.message);
+      }
+      return true;
+    }
+
+    const knowledgeDelete = path.match(/^\/api\/admin\/ai\/knowledge\/([a-z0-9-]{3,81})$/);
+    if (knowledgeDelete && method === "DELETE") {
+      if (viewer.role !== "admin") throw new ApiError(403, "Admin role required");
+      const result = await knowledge.deleteDocument(pool, knowledgeDelete[1]);
+      await community.audit(pool, viewer.id, "ai.knowledge_delete", { slug: result.slug, deleted: result.deleted });
       json(res, 200, result);
       return true;
     }

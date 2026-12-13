@@ -16,17 +16,18 @@ DATABASE_URL=postgres://bidverse:bidverse@127.0.0.1:54329/bidverse \
 
 | Item | Status | Evidence |
 | --- | --- | --- |
-| Backup taken from the live database | **PASS** | 1,455 rows across 30 tables, 52,107 bytes gzip, backup 166 ms |
-| Integrity / checksum | **PASS** | SHA-256 `ea8c6f2716e578e42e56c7bdfd6c176a0e3d0f73b4398b84e008beea9f98e795` verified by the restore before any write |
-| Restore into a **separate** database | **PASS** | `bidverse_restore_20261212T06032`, created for the drill and dropped at the end; the active database was not written |
+| Backup taken from the live database | **PASS** | 2,394 rows across 34 tables, 121,858 bytes gzip (119.0 KiB), backup 509 ms |
+| Integrity / checksum | **PASS** | SHA-256 `63f7bba5f835f871876d4cd91446efbd077051258af9d20a883727751665e1fe` verified by the restore before any write |
+| Restore into a **separate** database | **PASS** | `bidverse_restore_20261212T06502`, created for the drill and dropped at the end; the active database was not written |
 | Schema/migrations applied by the restore | **PASS** | `db/schema.sql` + all 7 prior migrations; migration 008 column and visibility check constraint present after restore |
-| Upload metadata, ownership, visibility, quota | **PASS** | 44 files / 3,080 bytes in rows and on disk; visibility private 5 / public 39; 0 missing owners, 0 bad sizes/names; per-account and global quota match exactly |
-| Users, teams, leagues, players, rooms, bids, community | **PASS** | Row counts equal for every table; users 141, teams 30, leagues 8, players 53, rooms 44, bids 36, posts 17, sessions 145, lots 200, members 84 |
+| Upload metadata, ownership, visibility, quota | **PASS** | 60 files / 4,200 bytes in rows and on disk; visibility private 6 / public 54; 0 missing owners, 0 bad sizes/names; per-account and global quota match exactly |
+| Users, teams, leagues, players, rooms, bids, community | **PASS** | Row counts equal for every table; users 233, teams 30, leagues 9, players 53, rooms 74, bids 56, posts 25 |
+| AI knowledge tables | **PASS** | `knowledge_documents`, `knowledge_chunks`, `ai_runs` and `ai_usage` restored with matching row counts; the generated chunk `search` column is skipped on insert and rebuilt by PostgreSQL |
 | Referential integrity | **PASS** | 0 orphans across uploads, posts/comments/likes, trades, members, lots and bids; no upload without a live owner |
 | Application starts against the restored database | **PASS** | health 200, readiness 200 (database, listener, uploads writable), register 201, login 200 |
 | Authorized and denied image access after restore | **PASS** | restored public image 200 `public, max-age=86400` anonymously; restored private image 404 `no-store` anonymously; new avatar 200 |
 | Room creation and snapshot on the restored database | **PASS** | create 201, snapshot 200, `/api/me` without a cookie 401 |
-| Timing (local, same host) | **PASS** | backup 166 ms, restore 620 ms, whole drill 882 ms plus verification/boot |
+| Timing (local, same host) | **PASS** | backup 509 ms, restore 2,193 ms, whole drill 3,018 ms plus verification/boot |
 | Managed production backup service | **NOT TESTED** | No provider account; see "Local drill vs production service" |
 
 47 checks passed, 0 failed. The drill is not a production-sized test and both source
@@ -54,7 +55,9 @@ runs in (the embedded PostgreSQL bundle ships only `initdb`, `pg_ctl` and
 - **Restore** (`scripts/db-restore.mjs`): runs `scripts/migrate.mjs` against the
   target (schema + migrations), then loads every row with
   `jsonb_populate_record` in foreign-key order inside one transaction, and
-  advances every sequence past its column's maximum.
+  advances every sequence past its column's maximum. Generated columns (such as
+  the knowledge chunk full-text `search` vector) are excluded from the insert and
+  rebuilt by PostgreSQL; a dump stays restorable after a generated column is added.
 
 If `pg_dump` is available, prefer it for production and keep this path as the
 fallback: it captures the schema too. This repository's schema is fully described

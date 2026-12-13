@@ -1,6 +1,8 @@
 # BIDVERSE roadmap
 
-**Latest milestone (production readiness pass 5, release gate)**: the backup/restore
+**Latest milestone (AI intelligence pass 6)**: a provenance-aware RAG store, a bounded read-only agent with ten analyst modes, citations/freshness/evidence labels and a new AI Analyst page are shipped. It runs free in demo mode without any provider and was tested with 66 AI assertions plus a real Chromium page check; see [ai-architecture.md](ai-architecture.md). Competitive and workflow research is in [competitive-analysis.md](competitive-analysis.md) and [auction-workflow.md](auction-workflow.md). No provider was purchased or deployed.
+
+**Previous milestone (production readiness pass 5, release gate)**: the backup/restore
 drill was re-run against migration 008 (47/47), a real-browser logout/cache audit
 passed, and a further security review fixed WebSocket frame/queue bounds, cookie
 deletion attributes, malformed-cookie handling and sensitive mail logging. All 838
@@ -113,7 +115,21 @@ including tests and documentation.
   - At least one alert rule fires in a test and reaches a human through the chosen channel.
   - Error tracking captures unhandled 5xx with request context, and secrets are scrubbed.
 
-### 7. Distributed rate limiting and upload quotas
+### 7. AI intelligence and knowledge grounding
+
+- **Status**: **shipped locally**. RAG with provenance, source dates, chunking,
+  local hashed vectors, optional neural embeddings, keyword fallback, access scopes,
+  citations, freshness and admin update/delete. A bounded read-only agent with ten
+  modes, strict output validation, audit rows and demo mode. Proven by
+  `npm run test:ai` (66 assertions) and a browser page check.
+- **Still open**: a real provider quality/cost evaluation, real neural embedding
+  verification, a much larger licensed data corpus, multi-turn chat, and a hosted
+  cost dashboard. The current player statistics are illustrative demo data.
+- **Acceptance criteria**: real data is licensed and attributed; a provider run is
+  measured for quality, latency and cost; prompt-injection and access tests still
+  pass; no AI tool can mutate auction data.
+
+### 8. Distributed rate limiting and upload quotas
 
 - **Status**: **shipped**. `rate_limits` (one atomic upsert per check) and
   `upload_usage` (guarded reservation per upload) live in PostgreSQL, with hashed bucket

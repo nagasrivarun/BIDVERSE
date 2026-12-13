@@ -152,9 +152,13 @@ const protocol = await connectWs(guest);
 protocol.ws.send(JSON.stringify({ type: "subscribe", code }));
 const ack = await waitForMessage(protocol.messages, (m) => m.type === "subscribed" && m.code === code, 4000);
 check("a subscription is confirmed explicitly", Boolean(ack), protocol.messages.map((m) => m.type));
+// Wait for the snapshot too: the ack is sent first, but asserting its position
+// before the snapshot has arrived made this test depend on network timing.
+const firstSnapshot = await waitForMessage(protocol.messages, (m) => m.type === "room", 4000);
 check(
   "the confirmation arrives before the first room snapshot",
-  protocol.messages.findIndex((m) => m.type === "subscribed") > -1 &&
+  Boolean(firstSnapshot) &&
+    protocol.messages.findIndex((m) => m.type === "subscribed") > -1 &&
     protocol.messages.findIndex((m) => m.type === "subscribed") < protocol.messages.findIndex((m) => m.type === "room")
 );
 

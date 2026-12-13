@@ -83,6 +83,17 @@ const S = {
   devLink: null,
   aiText: null,
   aiBusy: false,
+  ai: {
+    mode: "general",
+    roomCode: "",
+    playerIds: [],
+    question: "",
+    result: null,
+    status: null,
+    players: null,
+    error: null,
+    busy: false,
+  },
   avatarBusy: false,
 };
 
@@ -173,7 +184,7 @@ async function go(page, opts = {}) {
 }
 
 function goBack() {
-  const parent = { room: "auctions", squad: "myteams", setup: "home", mode: "setup", profile: "home", auctions: "home", myteams: "home", leagues: "home", players: "home", analytics: "home", leaderboard: "home" };
+  const parent = { room: "auctions", squad: "myteams", setup: "home", mode: "setup", profile: "home", auctions: "home", myteams: "home", leagues: "home", players: "home", analytics: "home", ai: "home", leaderboard: "home" };
   go(parent[S.page] || "home");
 }
 
@@ -188,6 +199,7 @@ async function render() {
     leagues: renderLeagues,
     players: renderPlayers,
     analytics: renderAnalytics,
+    ai: renderAI,
     leaderboard: renderLeaderboard,
     community: renderCommunity,
     league: () => renderLeague(S.leagueName),
@@ -1935,6 +1947,137 @@ async function generateInsights() {
   } finally {
     S.aiBusy = false;
     await renderAnalytics();
+  }
+}
+
+/* ---------------- AI analyst (RAG + controlled agent) ---------------- */
+function aiKind(kind) {
+  return {
+    historical_fact: { label: "Historical fact", cls: "ai-kind-fact" },
+    statistical_estimate: { label: "Statistical estimate", cls: "ai-kind-estimate" },
+    ai_opinion: { label: "AI opinion", cls: "ai-kind-opinion" },
+  }[kind] || { label: "Unclassified", cls: "ai-kind-opinion" };
+}
+
+function aiCitationCard(c) {
+  const link = c.sourceUrl && /^https?:\/\//i.test(c.sourceUrl)
+    ? `<a class="link" href="${esc(c.sourceUrl)}" target="_blank" rel="noopener noreferrer">Open source</a>`
+    : `<span class="muted small-note">No external URL</span>`;
+  return `<li class="ai-source" id="ai-source-${esc(c.id)}">
+    <div class="ai-source-head"><b>[${esc(c.id)}] ${esc(c.title)}</b><span class="ai-fresh ai-fresh-${esc(c.freshness)}">${esc(c.freshness)}</span></div>
+    <p class="muted small-note">${esc(c.publisher)} · ${esc(c.sourceType)} · published ${esc(c.publishedAt || "unknown")}${c.freshnessDays == null ? "" : ` · ${c.freshnessDays} days old`}</p>
+    <p class="ai-snippet">${esc(c.snippet)}${c.snippet && c.snippet.length >= 420 ? "…" : ""}</p>
+    <div class="ai-source-foot">${link}<span class="muted small-note">Licence: ${esc(c.licence)}</span><span class="muted small-note">Score ${esc(c.score)}</span></div>
+    ${c.injectionFlagged ? `<p class="ai-warn">This source contains text that looks like an instruction. It was treated as untrusted data.</p>` : ""}
+  </li>`;
+}
+
+function aiResultHtml(r) {
+  const statusLabel = {
+    ok: "Answered",
+    partial: "Partial answer",
+    insufficient_evidence: "Insufficient evidence",
+    provider_failed: "Provider failed",
+    limit_reached: "Limit reached",
+    error: "Could not answer",
+  }[r.status] || r.status;
+  const claims = r.claims && r.claims.length
+    ? `<div class="ai-claims"><div class="step-label">Claims and evidence type</div><ul>${r.claims
+        .map((c) => {
+          const k = aiKind(c.kind);
+          return `<li><span class="ai-kind ${k.cls}">${k.label}</span>${esc(c.text)} <span class="muted small-note">${c.citationIds.map((id) => `[${esc(id)}]`).join(" ")}</span></li>`;
+        })
+        .join("")}</ul></div>`
+    : "";
+  return `<section class="panel ai-result" aria-label="AI answer">
+    <div class="ai-result-head"><span class="ai-status ai-status-${esc(r.status)}">${esc(statusLabel)}</span>${r.demo ? `<span class="ai-badge">Demo mode · no model called</span>` : `<span class="ai-badge">${esc(r.model)}</span>`}<span class="muted small-note">Confidence ${Math.round((r.confidence || 0) * 100)}%</span></div>
+    <p class="ai-answer">${esc(r.answer)}</p>
+    ${claims}
+    ${r.citations && r.citations.length ? `<div class="step-label">Sources (${r.citations.length})</div><ul class="ai-sources">${r.citations.map(aiCitationCard).join("")}</ul>` : `<p class="muted">No source was returned. The analyst does not answer without evidence.</p>`}
+    ${r.gaps && r.gaps.length ? `<div class="ai-gaps"><b>Limits of this answer</b><ul>${r.gaps.map((g) => `<li>${esc(g)}</li>`).join("")}</ul></div>` : ""}
+    <p class="muted small-note">Read-only. This analyst has no tool that can bid, trade, release, post or change account data. Run ${esc(r.id)} · ${r.iterations} iteration(s) · ${r.citations.length} citation(s) · ${r.usage ? `$${Number(r.usage.costUsd || 0).toFixed(4)}` : "$0.0000"}.</p>
+  </section>`;
+}
+
+async function aiLoadPlayers() {
+  if (S.ai.players) return S.ai.players;
+  const all = [];
+  for (const sport of ["cricket", "kabaddi", "football"]) {
+    let page = 1;
+    let pages = 1;
+    do {
+      const data = await request(`/api/players?sport=${sport}&page=${page}&sort=${encodeURIComponent("Name (A–Z)")}`);
+      all.push(...data.rows);
+      pages = data.pages;
+      page += 1;
+    } while (page <= pages && page <= 10);
+  }
+  S.ai.players = all;
+  return all;
+}
+
+async function renderAI() {
+  app.innerHTML = loading("Opening the evidence vault...");
+  const [status, teams, players] = await Promise.all([
+    request("/api/ai/status"),
+    request("/api/my-teams").then((d) => d.teams).catch(() => []),
+    aiLoadPlayers(),
+  ]);
+  S.ai.status = status;
+  if (!S.ai.roomCode && teams.length) S.ai.roomCode = teams[0].code;
+  const modes = status.modes || [];
+  const current = modes.find((m) => m.id === S.ai.mode) || modes[0] || { id: "general", label: "Knowledge question", players: 0, needsRoom: false };
+  if (!S.ai.playerIds.length && players.length) S.ai.playerIds = [players[0].id];
+  if (current.players > 1 && S.ai.playerIds.length < 2) {
+    const second = players.find((p) => p.id !== S.ai.playerIds[0]);
+    if (second) S.ai.playerIds = [S.ai.playerIds[0], second.id];
+  }
+  const playerOptions = (selected) => players.map((p) => `<option value="${p.id}" ${Number(selected) === p.id ? "selected" : ""}>${esc(p.name)} · ${esc(p.role)} · ${esc(p.sport)}</option>`).join("");
+  const roomSelect = teams.length
+    ? `<select id="aiRoom" class="select" aria-label="Room for AI context" onchange="S.ai.roomCode=this.value;S.ai.result=null;renderAI()"><option value="">No room context</option>${teams.map((t) => `<option value="${esc(t.code)}" ${S.ai.roomCode === t.code ? "selected" : ""}>${esc(t.team.name)} · ${esc(t.competition)} (${esc(t.status)})</option>`).join("")}</select>`
+    : `<p class="muted small-note">Join a room to add room records to the evidence.</p>`;
+  const p1 = S.ai.playerIds[0] || (players[0] && players[0].id);
+  const p2 = S.ai.playerIds[1] || (players[1] && players[1].id);
+  app.innerHTML = `${pageHero("✦", "AI Analyst", "Answers grounded in cited BIDVERSE records and public sources.", "analytics.jpg")}
+  <section class="panel ai-banner">
+    <div><b>${status.demo ? "Demo mode" : `Provider: ${esc(status.provider)}`}</b><p class="muted small-note">${status.demo ? esc(status.demoReason || "No provider configured") + ". Answers use fixed rules over retrieved records, with no model call." : "Only retrieved evidence and aggregate facts are sent to the configured model. No emails, sessions or chat."}</p></div>
+    <div class="ai-meta"><span>Embeddings: ${esc(status.embeddings.provider)}${status.embeddings.semantic ? " (neural)" : " (local lexical vectors)"}</span><span>Max ${status.limits.maxIterations} iterations · ${status.limits.dailyCalls} calls/day · ${Math.round(status.limits.dailyTokens / 1000)}k tokens/day · $${status.limits.dailyCostUsd} cost/day</span><span>Read-only tools: ${status.allowedTools.map(esc).join(", ")}</span></div>
+  </section>
+  <section class="panel ai-form" aria-label="Ask the AI analyst">
+    <div class="field"><label for="aiMode">Analysis</label><select id="aiMode" class="select" onchange="S.ai.mode=this.value;S.ai.result=null;renderAI()">${modes.map((m) => `<option value="${m.id}" ${m.id === current.id ? "selected" : ""}>${esc(m.label)}</option>`).join("")}</select></div>
+    <div class="ai-form-row"><div class="field"><label for="aiPlayer1">Player${current.players === 2 ? " 1" : ""}</label><select id="aiPlayer1" class="select" aria-label="First player">${playerOptions(p1)}</select></div>${current.players === 2 ? `<div class="field"><label for="aiPlayer2">Player 2</label><select id="aiPlayer2" class="select" aria-label="Second player">${playerOptions(p2)}</select></div>` : ""}<div class="field"><label for="aiRoom">Room context</label>${roomSelect}</div></div>
+    <div class="field"><label for="aiQuestion">Question</label><textarea id="aiQuestion" rows="3" maxlength="1000" oninput="S.ai.question=this.value" placeholder="For example: how should I split the remaining purse across roles?">${esc(S.ai.question)}</textarea></div>
+    <div class="ai-form-foot"><p class="muted small-note">The analyst retrieves sources first. If the evidence is too thin, it says so instead of guessing.</p><button class="btn" ${S.ai.busy ? "disabled" : ""} onclick="runAI()">${S.ai.busy ? "Analysing…" : "Ask the analyst"}</button></div>
+    ${S.ai.error ? `<p class="ai-warn">${esc(S.ai.error)}</p>` : ""}
+  </section>
+  ${S.ai.result ? aiResultHtml(S.ai.result) : `<section class="panel ai-empty"><b>How this works</b><p class="muted">The analyst finds accessible sources, ranks them, and makes one or two bounded attempts to answer. Every factual claim links to a citation. Demo mode never calls a model and never invents text.</p></section>`}`;
+}
+
+async function runAI() {
+  const question = (document.getElementById("aiQuestion") || {}).value || "";
+  const mode = (document.getElementById("aiMode") || {}).value || "general";
+  const roomCode = (document.getElementById("aiRoom") || {}).value || "";
+  const p1 = (document.getElementById("aiPlayer1") || {}).value;
+  const p2 = (document.getElementById("aiPlayer2") || {}).value;
+  S.ai.question = question;
+  S.ai.mode = mode;
+  S.ai.roomCode = roomCode;
+  S.ai.playerIds = [p1, p2].filter(Boolean).map(Number);
+  if (question.trim().length < 3) return toast("Ask a short question first");
+  S.ai.busy = true;
+  S.ai.error = null;
+  await renderAI();
+  try {
+    const data = await request("/api/ai/analyze", {
+      method: "POST",
+      body: { mode, question, roomCode: roomCode || null, playerIds: S.ai.playerIds },
+    });
+    S.ai.result = data;
+  } catch (e) {
+    S.ai.error = e.message;
+  } finally {
+    S.ai.busy = false;
+    await renderAI();
   }
 }
 

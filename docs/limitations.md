@@ -5,7 +5,7 @@ This file tracks what the build genuinely does **not** do, so nothing is present
 ## Not deployed
 
 - **No public production deployment exists.** The app has been verified locally against the preview origin only. Deployment requires your accounts/credentials; see [deployment.md](deployment.md).
-- CI exists (`.github/workflows/ci.yml`: lint, schema/migrations, all thirteen suites, the backup/restore drill, static build, dependency audit) but has not run on GitHub yet: this repository has no remote. The app now emits structured logs, metrics and liveness/readiness; a hosted Prometheus/Grafana stack, log aggregation, alert delivery, DNS and TLS certificates are still not configured. See [observability.md](observability.md).
+- CI exists (`.github/workflows/ci.yml`: lint, schema/migrations, all fourteen suites, the backup/restore drill, static build, dependency audit) but has not run on GitHub yet: this repository has no remote. The app now emits structured logs, metrics and liveness/readiness; a hosted Prometheus/Grafana stack, log aggregation, alert delivery, DNS and TLS certificates are still not configured. See [observability.md](observability.md).
 - The Docker Compose stack is documented with a smoke test, but **Docker was not available in the build environment**, so it has not been started. See [docker.md](docker.md).
 
 ## Accounts and email
@@ -69,11 +69,20 @@ This file tracks what the build genuinely does **not** do, so nothing is present
 - **Storage is local disk, so a shared quota does not make uploads multi-host safe.** With two instances behind a load balancer, a file written on instance A is not on instance B's disk unless `UPLOAD_DIR` is a shared volume. The quota and visibility rows are shared; the bytes are not.
 - **An already-painted private image stays visible in the current DOM until navigation.** No browser can retract pixels it has drawn. After logout, any new request (reload, Back, direct URL, `force-cache`, new `<img>`) is refused with 404 `no-store`, and no production screen keeps a private upload in the DOM after logout. Verified in Chromium; see [qa-review.md](qa-review.md) pass 5.
 
-## AI analytics
+## AI analytics and AI Analyst
 
-- Requires `OPENAI_API_KEY` (or the generic `AI_API_KEY`); otherwise the endpoint returns 503 and the button is disabled, by design.
-- The prompt contains only squad aggregates (purse, spend by role, top buys). There is no retrieval over player statistics, no conversation history and no caching of results.
-- Responses are not fact-checked against provider data; they are labelled as AI-generated in the panel.
+- The legacy `/api/analytics/insights` endpoint requires `OPENAI_API_KEY` (or `AI_API_KEY`); otherwise it returns 503 and its button is hidden. The new AI Analyst does **not** require a key; it runs in clearly labelled demo mode.
+- **Demo mode is not a language model.** It extracts and calculates from cited records with fixed rules. It is useful for testing the pipeline and for a free deployment, but it does not interpret like an LLM.
+- **The default embedding is local hashed vectors, not neural semantics.** Neural embeddings require `EMBEDDING_PROVIDER=openai` and were **not tested against a real provider**. With local vectors, retrieval is keyword-led; unrelated questions correctly return insufficient evidence.
+- **No pgvector.** Cosine similarity runs in Node over at most 400 accessible chunks. The current corpus is small; this is not a vector-database scale claim. Above 400 chunks the query reads the newest accessible chunks first, so older documents can fall out of the candidate set. A production corpus needs pgvector or a keyword-prefiltered two-stage index.
+- **Daily token and cost caps reserve before the call.** A run reserves 5,000 prompt tokens plus the maximum completion; with the default 60,000-token cap about ten runs fit, even though the call ceiling is 60. This is deliberate to stop concurrent overspend, but it makes tokens the practical limit.
+- **No global provider concurrency limit, queue or retry budget.** Per-account and per-address limits cap a single caller; many accounts can still call one provider at once. There is no background job system.
+- **No real provider verification.** The provider path is tested against a local mock. Real model quality, latency and cost are unmeasured. A provider failure is returned as `status: provider_failed` with citations retained and no model text.
+- **Player statistics are illustrative demo data**, not official records. The source, answer and UI label them as such. Public IPL/league pages are reference summaries, not licensed data feeds.
+- **No multi-turn conversation, user document upload, background re-index or semantic cache.** Each analysis is one request; ingestion happens at boot or through an admin call.
+- **The AI cannot change data.** It has no bid/trade/release/post tool. Proposed actions are non-executable and require confirmation. If mutation tools are added later, a confirmation flow and server-side revalidation are mandatory.
+- **Knowledge freshness depends on stored dates.** Room history is regenerated on a room-scoped retrieval; public files change only on deployment or an admin update.
+- Responses are labelled by evidence type (`historical_fact`, `statistical_estimate`, `ai_opinion`) and carry citations. A model answer that fails validation is replaced by a deterministic extract; unvalidated model text is never shown.
 
 ## Community
 

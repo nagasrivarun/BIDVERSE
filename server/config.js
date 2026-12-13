@@ -46,6 +46,9 @@ const config = {
     uploadIp: limitRule("UPLOAD_IP_LIMIT", 60, "UPLOAD_IP_WINDOW_MS", 60 * 60 * 1000),
     communityPost: limitRule("POST_RATE_LIMIT", 20, "POST_WINDOW_MS", 60 * 60 * 1000),
     communityComment: limitRule("COMMENT_RATE_LIMIT", 60, "COMMENT_WINDOW_MS", 60 * 60 * 1000),
+    // AI calls are the most expensive action a user can trigger.
+    aiUser: limitRule("AI_RATE_LIMIT", 30, "AI_WINDOW_MS", 60 * 60 * 1000),
+    aiIp: limitRule("AI_IP_LIMIT", 60, "AI_IP_WINDOW_MS", 60 * 60 * 1000),
   },
   // Storage accounting. Frequency is enforced by rateLimits.uploadUser/uploadIp.
   uploads: {
@@ -94,6 +97,26 @@ const config = {
     baseUrl: (env.AI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, ""),
     model: env.AI_MODEL || "gpt-4o-mini",
     timeoutMs: Math.max(100, Number(env.AI_TIMEOUT_MS || 20_000)),
+    // Hard budgets: no request can exceed these, whatever the model asks for.
+    maxTokens: Math.max(100, Number(env.AI_MAX_TOKENS || 900)),
+    temperature: Math.min(1, Math.max(0, Number(env.AI_TEMPERATURE || 0.2))),
+    maxIterations: Math.min(4, Math.max(1, Number(env.AI_MAX_ITERATIONS || 2))),
+    maxToolCalls: Math.min(10, Math.max(1, Number(env.AI_MAX_TOOL_CALLS || 6))),
+    dailyCalls: Math.max(1, Number(env.AI_DAILY_CALLS || 60)),
+    dailyTokens: Math.max(1000, Number(env.AI_DAILY_TOKENS || 60_000)),
+    dailyCostUsd: Math.max(0, Number(env.AI_DAILY_COST_USD || 0.25)),
+    costPer1kInput: Math.max(0, Number(env.AI_COST_PER_1K_INPUT || 0.00015)),
+    costPer1kOutput: Math.max(0, Number(env.AI_COST_PER_1K_OUTPUT || 0.0006)),
+    // Optional neural embeddings. Without them, retrieval uses a deterministic
+    // local hashed vector plus lexical scoring (no external service).
+    embeddingKey: env.EMBEDDING_API_KEY || env.OPENAI_API_KEY || env.AI_API_KEY || "",
+    embeddingUrl: (env.EMBEDDING_BASE_URL || env.AI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, ""),
+    embeddingModel: env.EMBEDDING_MODEL || "text-embedding-3-small",
+    // "local" avoids any external call and cost. "openai" enables neural
+    // embeddings through an OpenAI-compatible /embeddings endpoint.
+    embeddingProvider: String(env.EMBEDDING_PROVIDER || "local").toLowerCase(),
+    demoForced: bool(env.AI_DEMO_MODE, false),
+    maxQuestionChars: Math.max(100, Number(env.AI_MAX_QUESTION_CHARS || 1000)),
   },
   // Verification/reset links are never exposed by the API in production, even
   // if ALLOW_DEV_LINKS is set by mistake.
@@ -105,6 +128,10 @@ config.features = {
   email: Boolean(config.mail.resendKey || (config.mail.apiUrl && config.mail.apiKey)),
   google: Boolean(config.google.clientId && config.google.clientSecret),
   ai: Boolean(config.ai.key),
+  // The RAG/agent layer always works: provider when configured, deterministic
+  // demo otherwise. It never pretends a model was called in demo mode.
+  aiDemo: Boolean(config.ai.demoForced || !config.ai.key),
+  aiEmbeddings: Boolean(config.ai.embeddingKey),
 };
 
 function requestBase(req) {
@@ -161,7 +188,7 @@ function validateConfig() {
     warnings.push("MAIL_FROM still points at a placeholder address.");
   }
   if (!config.features.google) warnings.push("Google sign-in is disabled: GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are not set.");
-  if (!config.features.ai) warnings.push("AI analytics is disabled: OPENAI_API_KEY is not set.");
+  if (!config.features.ai) warnings.push("AI model calls are disabled: no OPENAI_API_KEY/AI_API_KEY. The AI layer runs in labelled demo mode.");
   for (const message of warnings) console.warn("[config]", message);
   return warnings;
 }

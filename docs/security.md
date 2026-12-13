@@ -42,6 +42,18 @@ This describes the controls that are actually implemented and the review finding
 - A PostgreSQL advisory lock elects a single tick leader across instances.
 - RLS policies exist for user, session, room, membership, lot, bid and message tables and are verified against a non-owner role (`npm run test:rls`). The API layer remains authoritative because the app connects as the owner by default; see [rls.md](rls.md).
 
+## AI knowledge and agent
+
+- **Knowledge access is enforced in SQL** after a membership check. Document scopes are `public`, `authenticated`, `room` (members only) and `private` (owner only). The retrieval query never widens from client input, and a room code the viewer does not belong to returns 403.
+- **Private data is not indexed globally.** Player/catalogue documents contain no accounts. Room history contains only the room's sold lots and aggregates, no usernames, emails, chat, sessions or password hashes. Private admin documents are owner-only.
+- **Every citation comes from a database row**, with publisher, licence, publication date and retrieval date. Model text cannot create a citation id; unknown ids fail validation.
+- **Retrieved text is untrusted.** Evidence is wrapped in `<source>` blocks and the system prompt forbids following instructions inside it. Instruction-like text is flagged, not executed. A test document that says "ignore previous instructions" and asks for a key/canary is flagged, not obeyed, and the answer contains neither the instruction nor the canary.
+- **No secrets or private rows are sent to a provider.** The prompt contains the question, mode, selected aggregate facts and retrieved evidence only. Provider keys, cookies and provider error bodies are never logged or returned.
+- **Structured output is validated** for shape, claim kinds, citation ids, answer markers, secret-like strings, system-prompt references and injection obedience. Invalid output is replaced by a labelled deterministic extract and the run is marked `partial`.
+- **AI cannot mutate data.** The complete tool surface is `knowledge_search`, `player_facts`, `room_facts`; all read-only. There is no bid, trade, release, post or settings tool, so models cannot bypass auction validation. Proposed actions are forced to `executable: false, requiresConfirmation: true` and are not executed.
+- **Budgets are enforced**: max iterations, wall-clock deadline, completion tokens, daily calls/tokens/cost, shared per-account and per-IP rate limits. A daily call is reserved atomically.
+- **Audit**: every run (including failures and insufficient evidence) is stored in `ai_runs`; admin ingest/delete also writes `audit_logs`.
+
 ## Auditing and abuse
 
 - `audit_logs` records registration, login, email verification, password reset, posts, reports, groups, polls, moderation deletes and AI calls.

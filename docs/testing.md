@@ -1,6 +1,6 @@
 # Testing BIDVERSE
 
-The project is plain JavaScript (Node.js server + browser SPA): there is no TypeScript compiler or ESLint toolchain. Verification is thirteen suites against a real server and real PostgreSQL — several start their own servers for specific configurations, one runs the provider code against a local mock, two start **two** backend processes against one database, one kills database connections and the process itself, and one runs the SPA's own helpers without a browser — plus a static check and browser checks.
+The project is plain JavaScript (Node.js server + browser SPA): there is no TypeScript compiler or ESLint toolchain. Verification is fourteen suites against a real server and real PostgreSQL — several start their own servers for specific configurations, one runs the provider code against a local mock, two start **two** backend processes against one database, one kills database connections and the process itself, and one runs the SPA's own helpers without a browser — plus a static check and browser checks.
 
 The results of the latest independent review and browser session are recorded in
 [qa-review.md](qa-review.md).
@@ -30,21 +30,23 @@ Each suite registers many accounts from one IP, so running all of them several t
 | `npm run test:rls` | 10 | **10 passed · 0 failed** |
 | `npm run test:guards` | 79 | **79 passed · 0 failed** |
 | `npm run test:providers` | 73 | **73 passed · 0 failed** |
-| `npm run test:frontend` | 158 | **158 passed · 0 failed** |
+| `npm run test:frontend` | 166 | **166 passed · 0 failed** |
 | `npm run test:cluster` | 76 | **76 passed · 0 failed** |
 | `npm run test:distributed` | 46 | **46 passed · 0 failed** |
 | `npm run test:images` | 55 | **55 passed · 0 failed** |
 | `npm run test:headers` | 34 | **34 passed · 0 failed** |
 | `npm run test:observability` | 60 | **60 passed · 0 failed** |
 | `npm run test:recovery` | 27 | **27 passed · 0 failed** |
-| `npm run db:drill` | 47 checks | **47 passed · 0 failed** (migration 008 schema, re-run in this milestone) |
-| `npm run lint` | 45 files + 7 migrations | passed |
+| `npm run test:ai` | 66 | **66 passed · 0 failed** (demo mode + local mock provider) |
+| `npm run db:drill` | 47 checks | **47 passed · 0 failed** (migration 009 included; re-run after the generated-column fix) |
+| `npm run lint` | 49 files + 8 migrations | passed |
 | `npm audit --omit=dev --audit-level=high` | — | 0 vulnerabilities |
 | `npm run build` | — | built `public/` |
 | `npm run test:browser` | 14 checks | **NOT TESTED here** — Playwright is not installed; the same checks were run manually in a real Chromium (see [qa-review.md](qa-review.md) pass 5) |
 
-Total: **838 assertions passing** (680 server-side + 158 frontend) from this run,
-plus 47 restore-drill checks. The browser regression script is committed but was
+Total: **912 assertions passing** (746 server-side + 166 frontend) from this run,
+plus 47 restore-drill checks. The AI suite adds 66 assertions; the frontend suite
+adds 8 static checks for the AI page. The browser regression script is committed but was
 not executed in this environment; it skips with an explicit message when Playwright
 is absent. To run it:
 
@@ -55,9 +57,11 @@ BASE_URL=http://127.0.0.1:3000 DATABASE_URL=... npm run test:browser
 
 It creates two accounts and one private image in the target database, so point it at
 a test server, not production.
-`npm run test:all` runs all thirteen suites in sequence. `test:guards`,
+`npm run test:all` runs all fourteen suites in sequence, including `test:ai`.
+The AI suite starts its own server in demo mode and a local mock provider; it never
+calls a paid API. `test:guards`,
 `test:providers`, `test:cluster`, `test:distributed`, `test:images`, `test:headers`,
-`test:observability` and `test:recovery` start their own server instances on ports
+`test:observability`, `test:recovery` and `test:ai` start their own server instances on ports
 3101+ and need `DATABASE_URL`; the other suites expect a server at
 `http://127.0.0.1:3000` (`BASE_URL` overrides).
 
@@ -460,9 +464,29 @@ Screenshots from the run are not committed (18 MB); they live in `qa/` in the bu
 workspace, and the findings they support are written up in
 [qa-review.md](qa-review.md).
 
-## 10. Continuous integration
+## 10. AI knowledge and agent suite (`npm run test:ai`)
 
-`.github/workflows/ci.yml` runs on every push and pull request (Node.js 20 and 22). It installs from the lockfile, runs `npm run lint` and `npm run migrate` against a disposable PostgreSQL 16 service container, starts the server, waits for `/api/health`, runs the full suite list (`test`, `test:multiplayer`, `test:features`, `test:rls`, `test:guards`, `test:providers`, `test:frontend`, `test:cluster`, `test:distributed`, `test:images`, `test:headers`, `test:observability`, `test:recovery`), runs the backup/restore drill (`db:drill`), builds the static SPA with `API_ORIGIN`, and runs `npm audit --omit=dev --audit-level=high`. The job-level environment raises the shared per-address limits and sets `RATE_LIMIT_SALT=ci`, because several suites register and upload from `127.0.0.1`.
+Starts its own server with `AI_DEMO_MODE=1`, then covers 66 assertions:
+public retrieval with publisher/date/retrieval metadata; unrelated question →
+`insufficient_evidence` with no citations; player analysis, comparison and rule
+explanation with `[K]` markers and evidence labels; room history for a member and
+403 for a non-member (analysis and source listing); private document isolation;
+admin-only ingest/delete; an injection document flagged and not obeyed (no canary
+or key leak); structured-output validation; invalid model output → `partial` with
+iteration limits; a one-iteration budget making exactly one call; a wall-clock
+deadline stopping the loop before any model call; provider failure
+keeping citations; the real HTTP provider path against a local mock; daily call
+budget enforcement; two concurrent token reservations (only one succeeds); a
+model answer with a fake citation (rejected); secret text in a claim (rejected);
+room-history citations checked against the room document; and audit/usage rows.
+No real provider or paid call is used.
+
+Not tested: a real OpenAI/Google/AI provider, real neural embeddings and
+production-sized corpora. See [ai-architecture.md](ai-architecture.md).
+
+## 11. Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request (Node.js 20 and 22). It installs from the lockfile, runs `npm run lint` and `npm run migrate` against a disposable PostgreSQL 16 service container, starts the server, waits for `/api/health`, runs the full suite list (`test`, `test:multiplayer`, `test:features`, `test:rls`, `test:guards`, `test:providers`, `test:frontend`, `test:cluster`, `test:distributed`, `test:images`, `test:headers`, `test:observability`, `test:recovery`, `test:ai`), runs the backup/restore drill (`db:drill`), builds the static SPA with `API_ORIGIN`, and runs `npm audit --omit=dev --audit-level=high`. The job-level environment raises the shared per-address limits and sets `RATE_LIMIT_SALT=ci`, because several suites register and upload from `127.0.0.1`.
 
 No repository secrets are needed. The workflow covers the same tests as a local run; it does not exercise external providers (email, Google OAuth, AI) because those need real credentials. A green run proves the code builds and the suites pass — it is not a deployment.
 

@@ -124,9 +124,15 @@ Check `GET /api/health` → `features.email`. There is no delivery queue or retr
 
 ---
 
-## AI analytics
+## AI Analyst (RAG and bounded agent)
 
-Set `OPENAI_API_KEY` (optionally `AI_MODEL`, `AI_BASE_URL` for an OpenAI-compatible endpoint). `GET /api/health` → `features.ai: true` and the Analytics page enables “Generate AI insights”. Only squad aggregates are sent. Without a key the endpoint returns HTTP 503 with an explicit message; it never fabricates insights.
+The AI Analyst works without a provider. With no `OPENAI_API_KEY`/`AI_API_KEY` it runs in labelled demo mode: deterministic answers over cited records, zero model calls, zero cost. This is the default and is safe for a free deployment.
+
+To use a provider, set `OPENAI_API_KEY` (optionally `AI_MODEL`, `AI_BASE_URL` for an OpenAI-compatible `/chat/completions`). Set the budgets: `AI_MAX_ITERATIONS`, `AI_MAX_TOKENS`, `AI_DAILY_CALLS`, `AI_DAILY_TOKENS`, `AI_DAILY_COST_USD`, and the shared `AI_RATE_LIMIT`/`AI_IP_LIMIT`. The status endpoint (`GET /api/ai/status`) reports demo/provider, model, embeddings, tools and limits without exposing a key. `GET /api/health` → `features.ai` still indicates whether a provider key exists; the AI page does not depend on it.
+
+Embeddings default to free local hashed vectors. `EMBEDDING_PROVIDER=openai` enables neural embeddings and sends chunk text to that endpoint; set `EMBEDDING_API_KEY`/`EMBEDDING_MODEL` and review the provider's data terms. There is no pgvector requirement: vectors are jsonb and cosine runs in Node over a bounded candidate set.
+
+Only selected evidence and aggregate facts are sent to a model: no emails, sessions, chat or other users' private rows. The analyst has read-only tools and cannot bid, trade or change data. Every run is audited in `ai_runs`; daily usage is tracked in `ai_usage`. See [ai-architecture.md](ai-architecture.md).
 
 ---
 
@@ -216,6 +222,8 @@ The header correctness across two instances is tested by `npm run test:headers`.
 - [ ] `APP_ORIGIN` exactly matches the browser origin (scheme + host), or mutations will be rejected with 403.
 - [ ] `UPLOAD_DIR` on a persistent volume and writable by the process; `UPLOAD_RATE_LIMIT` suits your traffic.
 - [ ] Email provider configured and a verification email received; Google/AI keys only if wanted. Complete the live checklist in [provider-testing.md](provider-testing.md).
+- [ ] AI: decide demo or provider, set the AI budgets and rate limits, and decide whether neural embeddings are allowed to receive chunk text. The AI Analyst works in demo mode without any key.
+- [ ] Run `npm run test:ai` against a staging database; it starts its own server and a local mock provider (no paid call).
 - [ ] Backups configured **and a restore executed into a separate database**; retention and RPO agreed ([database-recovery.md](database-recovery.md)). The local drill is 47/47 but is not a managed-service test.
 - [ ] DNS points at the load balancer/proxy; certificate renewal is automated; HSTS considered after HTTPS is stable.
 - [ ] Every instance shares the same `UPLOAD_DIR` (network volume or object-backed mount), not container-local disk.
@@ -278,7 +286,7 @@ measured results are in [testing.md](testing.md). The prioritized plan is in
 1. `npm ci` from the lockfile.
 2. `npm run lint`, then `npm run migrate` against a throwaway PostgreSQL 16 service container.
 3. Starts the server on `127.0.0.1:3000` and waits for `GET /api/health`.
-4. `npm test`, `npm run test:multiplayer`, `npm run test:features`, `npm run test:rls`, `npm run test:guards`, `npm run test:providers`, `npm run test:images`, `npm run test:headers`, `npm run test:observability`, `npm run test:recovery`.
+4. `npm test`, `npm run test:multiplayer`, `npm run test:features`, `npm run test:rls`, `npm run test:guards`, `npm run test:providers`, `npm run test:images`, `npm run test:headers`, `npm run test:observability`, `npm run test:recovery`, `npm run test:ai`.
 5. `API_ORIGIN=… npm run build` (the same static build Vercel runs) and `npm audit --omit=dev --audit-level=high`.
 
 No repository secrets are required: the database is a disposable service container, the provider suite runs against a local mock, and each integration is otherwise exercised through its unconfigured path. A workflow run proves the code builds and the suites pass; it is not a deployment.
