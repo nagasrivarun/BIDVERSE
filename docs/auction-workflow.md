@@ -53,7 +53,7 @@ The tick leader settles the lot after `lot_ends_at`. A sale writes the price and
 
 ### Pause, resume, next
 
-Pause freezes the remaining time; resume restores it. Next moves to the following lot. These are host-only and are re-validated on the server.
+Pause freezes the remaining time; resume restores it. Next moves to the following lot. These are host-only and are re-validated on the server. The client sends one host action at a time: the control is disabled and shows "Moving…", "Pausing…" or "Resuming…" until the authoritative snapshot arrives, so a rapid second click cannot skip a lot.
 
 ### Complete
 

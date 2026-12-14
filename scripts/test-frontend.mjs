@@ -737,5 +737,299 @@ const refreshSource = `${slice("async function refreshRoom(silent) {", "/*\n * A
   check("a 403 snapshot leaves the room instead of showing stale data", denied === false && accessLost === 1);
 }
 
+/* ------------- 12c. host actions run one at a time (delayed network) ------------- */
+
+const actionSource = slice("// A host action that has not answered in this long", "async function startRoom() {");
+{
+  const S = { room: { room: { code: "AAAA" } }, roomAction: null };
+  const log = [];
+  let release = null;
+  let requests = 0;
+  const context = vm.createContext({
+    S,
+    setTimeout,
+    clearTimeout,
+    renderRoomState: () => log.push(`render:${S.roomAction ? S.roomAction.name : "idle"}`),
+    toast: (m) => log.push(`toast:${m}`),
+    refreshRoom: async () => {
+      log.push("refresh:start");
+      await new Promise((r) => setTimeout(r, 60));
+      log.push("refresh:done");
+      return true;
+    },
+    request: () => {
+      requests += 1;
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    },
+  });
+  vm.runInContext(`${actionSource}\n;({ runRoomAction })`, context);
+  const run = (code) => context.request(code);
+
+  const first = context.runRoomAction("next", run, (d) => `closed as ${d.outcome}`);
+  const second = await context.runRoomAction("next", run, () => "again");
+  const third = await context.runRoomAction("next", run, () => "again");
+  check(
+    "rapid Next clicks send exactly one request",
+    requests === 1 && S.roomAction && S.roomAction.name === "next" && second === false && third === false,
+    { requests, lock: S.roomAction, second, third }
+  );
+  check("the acting control disables before the request leaves", log[0] === "render:next", log.slice(0, 2));
+
+  release({ outcome: "unsold" });
+  const applied = await first;
+  check(
+    "a successful Next applies the new state before the lock opens",
+    applied === true && log.indexOf("refresh:start") > -1 && log.lastIndexOf("render:idle") > log.indexOf("refresh:start") && log.includes("toast:closed as unsold"),
+    log
+  );
+  check("the lock is released after the snapshot", S.roomAction === null, S.roomAction);
+
+  // A slow network: the reply arrives after 150 ms while the host keeps clicking.
+  let settled = 0;
+  context.request = () =>
+    new Promise((resolve) =>
+      setTimeout(() => {
+        settled += 1;
+        resolve({ advanced: true, outcome: "sold" });
+      }, 150)
+    );
+  const slow = context.runRoomAction("next", run, () => "moved");
+  setTimeout(() => context.runRoomAction("next", run, () => "moved"), 30);
+  setTimeout(() => context.runRoomAction("next", run, () => "moved"), 60);
+  await slow;
+  await new Promise((r) => setTimeout(r, 250));
+  check("clicks during a 150 ms response settle exactly one lot", settled === 1 && S.roomAction === null, { settled, lock: S.roomAction });
+
+  // A refused request: the server error is shown and the control works again.
+  const refreshBefore = log.filter((l) => l === "refresh:start").length;
+  context.request = async () => {
+    throw Object.assign(new Error("The auction is not running"), { status: 409 });
+  };
+  const failed = await context.runRoomAction("next", run, () => "moved");
+  check(
+    "a failed Next shows the server error, applies no snapshot and unlocks",
+    failed === false && log.includes("toast:The auction is not running") && S.roomAction === null && log.filter((l) => l === "refresh:start").length === refreshBefore,
+    log.slice(-3)
+  );
+
+  let retried = 0;
+  context.request = async () => {
+    retried += 1;
+    return { advanced: true };
+  };
+  check("the next click after a failure is accepted once", (await context.runRoomAction("next", run, () => "moved")) === true && retried === 1 && S.roomAction === null);
+
+  // A reply that arrives after the viewer switched rooms must change nothing.
+  let hold = null;
+  context.request = () => new Promise((resolve) => (hold = resolve));
+  S.room = { room: { code: "AAAA" } };
+  const switched = context.runRoomAction("next", run, () => "moved");
+  S.room = { room: { code: "BBBB" } };
+  const markSwitch = log.length;
+  hold({ advanced: true });
+  await switched;
+  check("a Next reply for a room the viewer left applies nothing", S.roomAction === null && log.length === markSwitch, log.slice(markSwitch));
+
+  // Leaving the room mid-flight leaves no lock and no render.
+  S.room = { room: { code: "AAAA" } };
+  const leaving = context.runRoomAction("next", run, () => "moved");
+  S.room = null;
+  const markLeave = log.length;
+  hold({ advanced: true });
+  await leaving;
+  check("leaving the room mid-flight applies nothing and leaves no lock", S.roomAction === null && log.length === markLeave, log.slice(markLeave));
+
+  check("an action with no room sends no request", (await context.runRoomAction("next", run, () => "moved")) === false && S.roomAction === null);
+}
+{
+  const hostActionCalls = (APP.match(/runRoomAction\(/g) || []).length;
+  check("every host action goes through the one-at-a-time runner", hostActionCalls === 5, hostActionCalls);
+  check(
+    "the acting host control is disabled and busy while pending",
+    APP.includes('disabled aria-busy="true"') && APP.includes("⏭ Moving…") && APP.includes("⏸ Pausing…") && APP.includes("▶ Resuming…") && APP.includes("▶ Starting…")
+  );
+  check("Next player no longer waits on a blocking confirm dialog", !APP.includes("confirm(\"Settle the current lot"));
+  check("leaving a room clears a pending host action", /S\.roomAction = null;/.test(APP) && (APP.match(/S\.roomAction = null;/g) || []).length >= 2);
+  check("a disabled button looks disabled", fs.readFileSync(path.join(ROOT, "styles.css"), "utf8").includes(".btn[disabled]"));
+}
+
+/* ------------- 12d. a silent host action is reconciled, never resent ------------- */
+{
+  const makeHarness = () => {
+    const S = { room: { rev: 5, room: { code: "AAAA", status: "live" }, auction: { position: 2 } }, roomAction: null, roomActionTimeoutMs: 60 };
+    const log = [];
+    const stats = { requests: 0, refreshes: 0, refreshOk: true, refreshFailures: 0, pushDuringRefresh: false, next: { rev: 5, position: 2, status: "live" }, release: null };
+    const context = vm.createContext({
+      S,
+      setTimeout,
+      clearTimeout,
+      renderRoomState: () => log.push(`render:${S.roomAction ? S.roomAction.name : "idle"}`),
+      toast: (m) => log.push(`toast:${m}`),
+      refreshRoom: async () => {
+        stats.refreshes += 1;
+        log.push("refresh");
+        const apply = () => {
+          S.room = { ...S.room, rev: stats.next.rev, room: { ...S.room.room, status: stats.next.status }, auction: { position: stats.next.position } };
+        };
+        // A push overtakes the snapshot request: the state is applied, the GET is dropped.
+        if (stats.pushDuringRefresh) {
+          apply();
+          return false;
+        }
+        if (stats.refreshFailures > 0) {
+          stats.refreshFailures -= 1;
+          return false;
+        }
+        if (!stats.refreshOk) return false;
+        apply();
+        return true;
+      },
+      request: () => {
+        stats.requests += 1;
+        return new Promise((resolve) => {
+          stats.release = resolve;
+        });
+      },
+    });
+    vm.runInContext(`${actionSource}\n;({ runRoomAction })`, context);
+    return { S, log, stats, context, run: (code) => context.request(code) };
+  };
+  const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
+
+  // The server never answers and the snapshot is unchanged: nothing was applied.
+  const a = makeHarness();
+  check("a silent host action returns after the bounded wait", (await a.context.runRoomAction("next", a.run, () => "moved")) === false);
+  await settle();
+  check(
+    "a timeout with no state change reports that the action did not arrive",
+    a.log.includes("toast:The action did not reach the server. Check the room, then try again.") && a.stats.requests === 1 && a.stats.refreshes === 1 && a.S.roomAction === null,
+    { log: a.log, stats: a.stats }
+  );
+
+  // The server never answers, yet the refresh shows a newer revision and lot.
+  const b = makeHarness();
+  b.stats.next = { rev: 6, position: 3, status: "live" };
+  b.context.runRoomAction("next", b.run, () => "moved");
+  await settle();
+  check(
+    "a timeout whose refresh shows a newer revision reports an uncertain outcome",
+    b.log.includes("toast:The server did not confirm this action in time. The room was refreshed — check the current player before you continue.") && b.stats.requests === 1 && b.S.roomAction === null && b.S.room.auction.position === 3,
+    { log: b.log, stats: b.stats }
+  );
+
+  // The refresh itself fails: the outcome is unknown, so the controls stay locked.
+  const c = makeHarness();
+  c.stats.refreshOk = false;
+  c.context.runRoomAction("next", c.run, () => "moved");
+  await settle();
+  const blockedAgain = c.context.runRoomAction("next", c.run, () => "moved");
+  check(
+    "an unreconciled timeout keeps the lock and asks for a reload",
+    c.log.some((l) => l.startsWith("toast:No answer from the server. Reload the page")) &&
+      c.S.roomAction &&
+      c.S.roomAction.name === "next" &&
+      (await blockedAgain) === false &&
+      c.stats.requests === 1 &&
+      c.stats.refreshes === 2,
+    { log: c.log, lock: c.S.roomAction, stats: c.stats }
+  );
+
+  // A push that overtakes the reconciliation GET is an authoritative answer.
+  const f = makeHarness();
+  f.stats.pushDuringRefresh = true;
+  f.stats.next = { rev: 7, position: 4, status: "live" };
+  f.context.runRoomAction("next", f.run, () => "moved");
+  await settle();
+  check(
+    "a push during reconciliation counts as fresh state and unlocks",
+    f.log.includes("toast:The server did not confirm this action in time. The room was refreshed — check the current player before you continue.") && f.S.roomAction === null && f.stats.refreshes === 1 && f.stats.requests === 1,
+    { log: f.log, stats: f.stats }
+  );
+
+  // One dropped snapshot is retried once as a read, and the retry settles the state.
+  const g = makeHarness();
+  g.stats.refreshFailures = 1;
+  g.stats.next = { rev: 8, position: 5, status: "live" };
+  g.context.runRoomAction("next", g.run, () => "moved");
+  await settle();
+  check(
+    "a failed reconciliation snapshot is retried once and reconciles",
+    g.log.includes("toast:The server did not confirm this action in time. The room was refreshed — check the current player before you continue.") && g.S.roomAction === null && g.stats.refreshes === 2 && g.stats.requests === 1,
+    { log: g.log, stats: g.stats }
+  );
+
+  // A late reply after the timeout changes nothing: no resend and no second toast.
+  const d = makeHarness();
+  d.context.runRoomAction("next", d.run, () => "moved");
+  await settle();
+  const markLate = d.log.length;
+  d.stats.release({ outcome: "sold" });
+  await settle(120);
+  check(
+    "a late reply after a timeout is ignored, not resent",
+    d.stats.requests === 1 && d.stats.refreshes === 1 && d.log.length === markLate,
+    { log: d.log.slice(markLate), stats: d.stats }
+  );
+
+  // A timed-out action must not fire against another room either.
+  const e = makeHarness();
+  e.context.runRoomAction("next", e.run, () => "moved");
+  e.S.room = { rev: 9, room: { code: "BBBB", status: "live" }, auction: { position: 4 } };
+  const beforeSwitch = e.log.length;
+  await settle();
+  check(
+    "a timeout in a room the host left applies nothing and leaves no lock",
+    e.S.roomAction === null && e.log.length === beforeSwitch,
+    { log: e.log.slice(beforeSwitch), lock: e.S.roomAction }
+  );
+}
+
+/* ------------- 13. auction modes and demo catalogue labels ------------- */
+{
+  const modeMatch = APP.match(/const modeList = (\[[^\]]*\]);/);
+  const modes = modeMatch ? vm.runInNewContext(modeMatch[1]) : [];
+  check(
+    "the frontend offers exactly the four implemented auction modes",
+    modes.length === 4 && ["Mini Auction 2027", "Mega Auction", "Custom Auction", "Practice Auction"].every((m) => modes.includes(m)),
+    modes
+  );
+  const createBlock = APP.slice(APP.indexOf("const createModes = "), APP.indexOf("app.innerHTML", APP.indexOf("const createModes = ")));
+  const advertised = [...createBlock.matchAll(/\["[^"]*", "([^"]+)", "[^"]*", "([^"]+)"\]/g)].map((m) => m[2]);
+  check("every advertised mode exists in the canonical list", advertised.length === 4 && advertised.every((m) => modes.includes(m)), advertised);
+  check("Legends and Challenge are not advertised", !/Legends Upgrade|Challenge Auction/.test(createBlock), createBlock.slice(0, 120));
+
+  check("league tiles label demo competitions", APP.includes("demoTag(l.isDemo)"));
+  check("auction setup labels a demo competition", APP.includes("demoTag(league.isDemo)") && APP.includes("Demo competition: the clubs, player statistics and prices are sample data"));
+  check("analytics labels a demo room", APP.includes("demoTag(a.room.demo)"));
+  check("analytics discloses sample data for a demo room", APP.includes("Demo competition: player statistics and prices are sample data"));
+  check("player pages label sample statistics instead of verified data", APP.includes("Sample values. The same statistics") && !APP.includes("Verified data"));
+  check("the demo label has its own style", PAGES_CSS.includes("demo") || fs.readFileSync(path.join(ROOT, "styles.css"), "utf8").includes(".demo-tag"));
+  check(
+    "the blocked flag comes from the server completion state",
+    APP.includes("const blockedCompletion = Boolean(room.completion && room.completion.blocked && room.completion.atEnd && room.room.status !== \"complete\")")
+  );
+  const controlsStart = APP.indexOf("const hostControls = room.isHost");
+  const controlsBlock = APP.slice(controlsStart, APP.indexOf("const livePill", controlsStart));
+  check(
+    "host Pause and Next player are hidden only when the room is blocked",
+    controlsBlock.includes('room.room.status === "live" && !blockedCompletion') && !controlsBlock.includes('room.room.status === "live" ?') && !controlsBlock.includes('room.room.status === "live" && blockedCompletion'),
+    controlsBlock.slice(0, 300)
+  );
+  check(
+    "a paused room still offers Resume and an active room keeps its controls",
+    controlsBlock.includes('room.room.status === "paused"') && controlsBlock.includes("resumeRoom()") && controlsBlock.includes("pauseRoom()") && controlsBlock.includes("nextLot()"),
+    controlsBlock.slice(0, 300)
+  );
+  const blockedStart = APP.indexOf("if (blockedCompletion) {");
+  const blockedBlock = APP.slice(blockedStart, APP.indexOf("const squad = room.decided", blockedStart));
+  check(
+    "a blocked completion explains itself and offers a fresh setup, My Teams and home",
+    blockedBlock.includes("cannot complete in its present state") && blockedBlock.includes("startSetup()") && blockedBlock.includes("go('myteams')") && blockedBlock.includes("go('home')") && !/re-auction|repair squad|add players for me/i.test(blockedBlock),
+    blockedBlock.slice(0, 300)
+  );
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

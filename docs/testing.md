@@ -24,31 +24,31 @@ Each suite registers many accounts from one IP, so running all of them several t
 
 | Command | Assertions | Result |
 | --- | --- | --- |
-| `npm test` | 89 | **89 passed · 0 failed** |
+| `npm test` | 102 | **102 passed · 0 failed** |
 | `npm run test:multiplayer` | 34 | **34 passed · 0 failed** |
-| `npm run test:features` | 97 | **97 passed · 0 failed** |
+| `npm run test:features` | 106 | **106 passed · 0 failed** |
 | `npm run test:rls` | 10 | **10 passed · 0 failed** |
 | `npm run test:guards` | 79 | **79 passed · 0 failed** |
 | `npm run test:providers` | 73 | **73 passed · 0 failed** |
-| `npm run test:frontend` | 166 | **166 passed · 0 failed** |
-| `npm run test:cluster` | 76 | **76 passed · 0 failed** |
+| `npm run test:frontend` | 202 | **202 passed · 0 failed** (plus 1 optional check when `public/app.js` exists) |
+| `npm run test:cluster` | 80 | **80 passed · 0 failed** |
 | `npm run test:distributed` | 46 | **46 passed · 0 failed** |
 | `npm run test:images` | 55 | **55 passed · 0 failed** |
 | `npm run test:headers` | 34 | **34 passed · 0 failed** |
 | `npm run test:observability` | 60 | **60 passed · 0 failed** |
 | `npm run test:recovery` | 27 | **27 passed · 0 failed** |
 | `npm run test:ai` | 66 | **66 passed · 0 failed** (demo mode + local mock provider) |
-| `npm run db:drill` | 47 checks | **47 passed · 0 failed** (migration 009 included; re-run after the generated-column fix) |
-| `npm run lint` | 49 files + 8 migrations | passed |
+| `npm run db:drill` | 47 checks | **47 passed · 0 failed** (migration 010 included) |
+| `npm run lint` | 49 source files + 9 migrations | passed (50 files when a generated `public/app.js` exists) |
 | `npm audit --omit=dev --audit-level=high` | — | 0 vulnerabilities |
 | `npm run build` | — | built `public/` |
-| `npm run test:browser` | 14 checks | **NOT TESTED here** — Playwright is not installed; the same checks were run manually in a real Chromium (see [qa-review.md](qa-review.md) pass 5) |
+| `npm run test:browser` | 14 checks | **NOT TESTED here** — local Playwright cannot start because system libraries are missing; the same checks were run manually in a real Chromium (see [qa-review.md](qa-review.md) pass 5) |
+| P0 browser journeys (cloud browser) | 63 | **63 passed · 0 failed** — catalogue, demo labels, modes, waiting/live/paused/completed host controls, blocked completion, rapid Next triggers behind a 900 ms response settling one lot, a refused Next, a silent Next reconciled without a resend, recovery exits, valid completion, analytics, desktop and 390 px |
 
-Total: **912 assertions passing** (746 server-side + 166 frontend) from this run,
-plus 47 restore-drill checks. The AI suite adds 66 assertions; the frontend suite
-adds 8 static checks for the AI page. The browser regression script is committed but was
-not executed in this environment; it skips with an explicit message when Playwright
-is absent. To run it:
+Total: **974 assertions passing** (772 server-side + 202 frontend) from this run,
+plus 47 restore-drill checks and 63 cloud-browser journeys. The AI suite adds 66 assertions; the frontend suite
+adds 8 static checks for the AI page. `scripts/test-p0-browser.mjs` scripts 56 of those journeys with Playwright (7 remain manual, cloud-browser only) and runs in CI on desktop and mobile; it skips with a message when Chromium cannot start. The older
+browser cache script was not executed in this environment. To run the browser scripts:
 
 ```bash
 npm install --no-save playwright && npx playwright install chromium
@@ -486,7 +486,7 @@ production-sized corpora. See [ai-architecture.md](ai-architecture.md).
 
 ## 11. Continuous integration
 
-`.github/workflows/ci.yml` runs on every push and pull request (Node.js 20 and 22). It installs from the lockfile, runs `npm run lint` and `npm run migrate` against a disposable PostgreSQL 16 service container, starts the server, waits for `/api/health`, runs the full suite list (`test`, `test:multiplayer`, `test:features`, `test:rls`, `test:guards`, `test:providers`, `test:frontend`, `test:cluster`, `test:distributed`, `test:images`, `test:headers`, `test:observability`, `test:recovery`, `test:ai`), runs the backup/restore drill (`db:drill`), builds the static SPA with `API_ORIGIN`, and runs `npm audit --omit=dev --audit-level=high`. The job-level environment raises the shared per-address limits and sets `RATE_LIMIT_SALT=ci`, because several suites register and upload from `127.0.0.1`.
+`.github/workflows/ci.yml` runs on every push and pull request (Node.js 20 and 22). It installs from the lockfile, runs `npm run lint` and `npm run migrate` against a disposable PostgreSQL 16 service container, starts the server, waits for `/api/health`, runs the full suite list (`test`, `test:multiplayer`, `test:features`, `test:rls`, `test:guards`, `test:providers`, `test:frontend`, `test:cluster`, `test:distributed`, `test:images`, `test:headers`, `test:observability`, `test:recovery`, `test:ai`), runs the backup/restore drill (`db:drill`), builds the static SPA with `API_ORIGIN`, runs `npm audit --omit=dev --audit-level=high`, then installs Playwright Chromium (`npx playwright install --with-deps chromium`) and runs `scripts/test-p0-browser.mjs` against the same server on desktop and 390 px widths. The browser step writes screenshots to `/tmp/p0-browser-shots`, so the committed evidence is not overwritten. The job-level environment raises the shared per-address limits and sets `RATE_LIMIT_SALT=ci`, because several suites register and upload from `127.0.0.1`.
 
 No repository secrets are needed. The workflow covers the same tests as a local run; it does not exercise external providers (email, Google OAuth, AI) because those need real credentials. A green run proves the code builds and the suites pass — it is not a deployment.
 

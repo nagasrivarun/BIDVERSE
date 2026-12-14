@@ -173,17 +173,23 @@ More detail: [docs/security.md](docs/security.md).
 ## Tests
 
 ```bash
-npm test                  # HTTP API + auction integration (89 assertions)
+npm test                  # HTTP API + auction integration (102 assertions)
 npm run test:multiplayer   # two independent sessions over WebSocket (34 assertions)
-npm run test:features      # every new feature (96 assertions)
+npm run test:features      # every new feature (106 assertions)
 npm run test:rls           # RLS policies with a non-owner role (10 assertions)
 npm run test:guards        # the six security guards, isolated server configs (79 assertions)
 npm run test:providers     # email/Google/AI against a local mock provider (73 assertions)
-npm run test:frontend      # SPA helpers against a fake document, no browser (158 assertions)
-npm run test:cluster       # two backend processes, one database, LISTEN/NOTIFY (76 assertions)
+npm run test:frontend      # SPA helpers against a fake document, no browser (202 assertions)
+npm run test:cluster       # two backend processes, one database, LISTEN/NOTIFY (80 assertions)
+npm run test:distributed   # shared limits and upload quotas across two processes (46 assertions)
+npm run test:images        # anonymous image access and upload security (55 assertions)
+npm run test:headers       # rate-limit headers across two processes (34 assertions)
+npm run test:observability # logs, metrics, health and readiness (60 assertions)
+npm run test:recovery      # killed connections and process restart (27 assertions)
+npm run test:ai            # AI knowledge and agent, demo mode + local mock (66 assertions)
 npm run lint               # syntax + inline-handler reference checks
 npm run build              # static SPA build into public/ (needs API_ORIGIN in production)
-npm run test:all           # all nine suites in sequence
+npm run test:all           # all fourteen suites in sequence
 ```
 
 The first four suites need the server on `http://127.0.0.1:3000` (`BASE_URL`
@@ -206,6 +212,7 @@ GitHub Actions runs the same commands on every push and pull request: [`.github/
 - [Docker Compose](docs/docker.md)
 - [Deployment](docs/deployment.md)
 - [Roadmap](docs/roadmap.md)
+- [BIDVERSE LIVE future plan](docs/bidverse-live.md)
 - [Security](docs/security.md)
 - [Row Level Security](docs/rls.md)
 - [Known limitations](docs/limitations.md)

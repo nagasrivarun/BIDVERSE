@@ -8,6 +8,103 @@ const BID_TIMERS = new Set([5, 10, 15, 20, 25]);
 const MAX_PURSE = 1000;
 const SALE_PAUSE_MS = 4000;
 
+// The only modes the engine implements. Legends and Challenge have no separate
+// rule set, so they must never be accepted or advertised.
+const AUCTION_MODES = [
+  { id: "Mini Auction 2027", label: "Mini Auction 2027", players: 12, summary: "12-player pool with host settings" },
+  { id: "Mega Auction", label: "Mega Auction", players: null, summary: "Every player in the pool" },
+  { id: "Custom Auction", label: "Custom Auction", players: null, summary: "Every player, with host purse, squad and timer" },
+  { id: "Practice Auction", label: "Practice Auction", players: 6, summary: "Six-player quick auction" },
+];
+const AUCTION_MODE_IDS = new Set(AUCTION_MODES.map((m) => m.id));
+const MODE_ALIASES = new Map([
+  ["mini", "Mini Auction 2027"],
+  ["mini auction", "Mini Auction 2027"],
+  ["mini auction 2027", "Mini Auction 2027"],
+  ["mega", "Mega Auction"],
+  ["mega auction", "Mega Auction"],
+  ["custom", "Custom Auction"],
+  ["custom auction", "Custom Auction"],
+  ["practice", "Practice Auction"],
+  ["practice auction", "Practice Auction"],
+]);
+
+/**
+ * Normalises an auction mode to its canonical label and rejects every mode the
+ * engine does not implement. Older rooms keep their stored string: this only
+ * runs when a room is created.
+ */
+function normalizeAuctionMode(value) {
+  const text = String(value == null ? "" : value).trim().replace(/\s+/g, " ");
+  if (!text) throw new ApiError(422, "Pick an auction mode");
+  const direct = AUCTION_MODES.find((m) => m.id.toLowerCase() === text.toLowerCase());
+  if (direct) return direct.id;
+  const alias = MODE_ALIASES.get(text.toLowerCase());
+  if (alias) return alias;
+  throw new ApiError(422, "Unknown auction mode. Use Mini Auction 2027, Mega Auction, Custom Auction or Practice Auction.");
+}
+
+/** Number of lots a mode puts on the block; null means the full player pool. */
+function auctionModePool(mode) {
+  const text = String(mode || "").trim();
+  const found = AUCTION_MODES.find((m) => m.id.toLowerCase() === text.toLowerCase());
+  if (found) return found.players != null ? found.players : 999;
+  // Rooms created before the allowlist may still carry an older label.
+  if (/^practice/i.test(text)) return 6;
+  if (/^mini/i.test(text)) return 12;
+  return 999;
+}
+
+/**
+ * Finds a team only when it belongs to the given league and the league's sport.
+ * This closes the gap where any team of the same sport could enter a room.
+ */
+async function teamInLeague(db, league, teamKey) {
+  const { rows } = await db.query(
+    `select t.* from teams t join league_teams lt on lt.team_id=t.id
+      where lt.league_id=$1 and t.key=$2 and t.sport=$3`,
+    [league.id, teamKey, league.sport]
+  );
+  return rows[0] || null;
+}
+
+async function leagueFor(db, room) {
+  if (room.league_id) {
+    const { rows } = await db.query("select * from leagues where id=$1", [room.league_id]);
+    return rows[0] || null;
+  }
+  const { rows } = await db.query("select * from leagues where name=$1", [room.competition]);
+  return rows[0] || null;
+}
+
+/**
+ * Reports every manager whose sold squad is below the league minimum. An empty
+ * list means the auction may complete.
+ */
+async function squadShortfalls(db, room) {
+  const league = await leagueFor(db, room);
+  const minSquad = league && league.min_squad != null ? Number(league.min_squad) : 0;
+  if (!minSquad) return { minSquad: 0, shortfalls: [] };
+  const { rows } = await db.query(
+    `select u.display_name name, coalesce(t.name,'No team') team, count(l.id)::int squad
+       from room_members m
+       join users u on u.id=m.user_id
+       left join teams t on t.id=m.team_id
+       left join room_lots l on l.room_id=m.room_id and l.buyer_id=m.user_id and l.status='sold'
+      where m.room_id=$1 and m.member_role='manager'
+      group by u.display_name, t.name
+     having count(l.id) < $2
+      order by u.display_name`,
+    [room.id, minSquad]
+  );
+  return { minSquad, shortfalls: rows };
+}
+
+function shortfallMessage(minSquad, shortfalls) {
+  const who = shortfalls.map((s) => `${s.name} (${s.team}) has ${s.squad}`).join(", ");
+  return `Auction cannot complete: every manager needs at least ${minSquad} players. ${who}.`;
+}
+
 function roomCode() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   return "P" + Array.from({ length: 5 }, () => chars[crypto.randomInt(chars.length)]).join("");
@@ -30,7 +127,7 @@ function validateRoomPassword(value) {
 
 async function createRoom(pool, user, body) {
   const competition = assertText(body.competition, "Competition", 2, 60);
-  const auctionMode = assertText(body.auctionMode, "Auction mode", 2, 40);
+  const auctionMode = normalizeAuctionMode(body.auctionMode);
   const teamKey = assertText(body.team, "Team", 2, 40);
   const visibility = body.visibility === "Private" ? "Private" : "Public";
   const bidTimer = Number(body.bidTimer);
@@ -45,8 +142,9 @@ async function createRoom(pool, user, body) {
 
   const { rows: league } = await pool.query("select * from leagues where name=$1", [competition]);
   if (!league.length) throw new ApiError(422, "Unknown competition");
-  const { rows: team } = await pool.query("select * from teams where key=$1 and sport=$2", [teamKey, league[0].sport]);
-  if (!team.length) throw new ApiError(422, "Pick a team from this competition");
+  if (league[0].is_listed === false) throw new ApiError(422, "This competition is not open for new rooms");
+  const team = await teamInLeague(pool, league[0], teamKey);
+  if (!team) throw new ApiError(422, "Pick a team from this competition");
   if (league[0].max_squad && squadLimit > Number(league[0].max_squad)) {
     throw new ApiError(422, `${competition} allows at most ${league[0].max_squad} players per squad`);
   }
@@ -65,7 +163,7 @@ async function createRoom(pool, user, body) {
       await client.query("insert into room_members (room_id,user_id,team_id,member_role) values ($1,$2,$3,'manager')", [
         rows[0].id,
         user.id,
-        team[0].id,
+        team.id,
       ]);
       await client.query("commit");
       return { code, room: rows[0] };
@@ -131,8 +229,12 @@ async function joinRoom(pool, user, body) {
       throw new ApiError(409, "This auction has already started. Join as a spectator to watch it.");
     }
 
-    const { rows: teams } = await client.query("select * from teams where key=$1 and sport=$2", [teamKey, room.sport]);
-    const team = teams[0];
+    // The team must belong to this room's league, not merely to its sport.
+    // Legacy rooms without a league row fall back to the sport check.
+    const roomLeague = await leagueFor(client, room);
+    const team = roomLeague
+      ? await teamInLeague(client, roomLeague, teamKey)
+      : (await client.query("select * from teams where key=$1 and sport=$2", [teamKey, room.sport])).rows[0];
     if (!team) throw new ApiError(422, "Pick a team from this room's competition");
     if (existing) {
       if (existing.team_id === team.id && existing.member_role === "manager") {
@@ -179,7 +281,7 @@ async function startAuction(pool, code, userId, notify) {
       [room.id]
     );
     if (!members[0].n) throw new ApiError(409, "The room needs at least one manager");
-    const lotLimit = /^Practice/i.test(room.auction_mode) ? 6 : /^Mini/i.test(room.auction_mode) ? 12 : 999;
+    const lotLimit = auctionModePool(room.auction_mode);
     await client.query("delete from room_lots where room_id=$1", [room.id]);
     await client.query(
       `insert into room_lots (room_id, player_id, position)
@@ -296,8 +398,13 @@ async function resolveLots(pool, notify) {
         room.phase_ends_at &&
         new Date(room.phase_ends_at).getTime() <= Date.now()
       ) {
-        await advanceLot(client, room);
+        const moved = await advanceLot(client, room);
         changed = true;
+        if (moved.blocked) {
+          // phase_ends_at was cleared, so the tick does not retry and log on
+          // every pass. The host sees the shortfall through the room state.
+          console.warn("[auction] completion blocked", code, moved.blocked.message);
+        }
       }
       await client.query("commit");
     } catch (e) {
@@ -333,6 +440,14 @@ async function decideLot(client, room) {
 async function advanceLot(client, room) {
   const { rows: total } = await client.query("select count(*)::int n from room_lots where room_id=$1", [room.id]);
   if (room.current_position >= total[0].n) {
+    // Every participating manager must reach the league minimum before the
+    // room can finish. Nothing is written when the check fails, so there is no
+    // partial completion; the room stays live with its result visible.
+    const { minSquad, shortfalls } = await squadShortfalls(client, room);
+    if (shortfalls.length) {
+      await client.query("update rooms set phase_ends_at=null where id=$1", [room.id]);
+      return { complete: false, blocked: { minSquad, shortfalls, message: shortfallMessage(minSquad, shortfalls) } };
+    }
     await client.query(
       "update rooms set status='complete', lot_phase='complete', lot_ends_at=null, phase_ends_at=null where id=$1",
       [room.id]
@@ -421,6 +536,7 @@ async function nextLot(pool, code, userId, notify) {
     const moved = await advanceLot(client, after);
     await client.query("commit");
     await notify(code);
+    if (moved.blocked) throw new ApiError(409, moved.blocked.message);
     return { advanced: true, outcome, complete: moved.complete };
   } catch (e) {
     await client.query("rollback").catch(() => {});
@@ -469,6 +585,12 @@ async function sendChat(pool, code, userId, body) {
 module.exports = {
   BID_TIMERS,
   MAX_PURSE,
+  AUCTION_MODES,
+  AUCTION_MODE_IDS,
+  normalizeAuctionMode,
+  auctionModePool,
+  teamInLeague,
+  squadShortfalls,
   roomCode,
   createRoom,
   joinRoom,

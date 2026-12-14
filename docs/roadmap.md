@@ -164,7 +164,7 @@ including tests and documentation.
   [realtime.md](realtime.md). Measured in Chromium with two browser contexts on two
   OS processes (host on A, guest on B): start, a host bid and a guest bid each moved
   the other instance's `roomRev` by one (1→2→3→4) with polling off and zero resyncs.
-  The cluster suite (`npm run test:cluster`, 76 assertions) covers bid, chat, pause,
+  The cluster suite (`npm run test:cluster`, 80 assertions) covers bid, chat, pause,
   resume, next, sale, trade, release, settings, spectator limits, unauthorized
   subscription, revocation, listener loss, instance restart, duplicate notifications
   and simultaneous cross-instance bids.
@@ -374,6 +374,93 @@ including tests and documentation.
   - Polling stops when the WebSocket is connected and resumes on disconnect (done:
     measured 0 room GETs over 26 s live and one GET per 3 s while the socket was down).
   - Existing multiplayer and frontend suites pass unchanged (done).
+
+---
+
+## Future major milestone — BIDVERSE LIVE
+
+**Status: planned only. Do not implement before the P0 launch blockers and staging
+readiness are complete and approved.** This milestone adds no code, schema, route,
+navigation entry, provider account or paid service today. The full plan is in
+[bidverse-live.md](bidverse-live.md).
+
+**Product:** a separate, independently designed cricket live-score portal inside
+the BIDVERSE ecosystem.
+
+- **Name:** BIDVERSE LIVE
+- **Tagline:** Every Match. Every Ball. Everywhere.
+- **Experience:** its own homepage, live dashboard, match detail and scorecard
+  pages, fixtures, results, series, search and filters, on desktop and mobile.
+- **Brand:** original BIDVERSE layout, visual design and wording. Category
+  inspiration is allowed; copying another platform's interface or branding is not.
+- **Isolation:** the portal is read-only and separate from auctions. Auction
+  routes, data and realtime channels must keep working unchanged.
+
+**Coverage target, subject to a licensed provider:** Tests, ODIs, T20Is, ICC and
+bilateral series; IPL, WPL, Ranji, Duleep, Vijay Hazare, Syed Mushtaq Ali, County,
+The Hundred, BBL, Pakistan domestic and PSL, Bangladesh domestic and BPL, Sri
+Lankan domestic and LPL, South African domestic and SA20, Caribbean domestic and
+CPL, New Zealand domestic, and other recognised competitions where reliable data
+exists. This is not a worldwide coverage claim. A competition is published only
+after a recorded coverage and licence check.
+
+**Match data, where the provider supplies it:** live score and innings, runs,
+wickets and overs, current and required run rate, target and status, batting and
+bowling figures, partnerships, fall of wickets, extras and totals, ball-by-ball
+commentary, recent overs, result and player of the match. Every view shows the
+source and last-updated time. Missing data stays missing. No score, commentary,
+statistic or result is invented, and no sample data is presented as live.
+
+### Sequence after approval
+
+1. **Provider and licence decision.** Evaluate at least two candidates against the
+   same international, franchise and domestic sample. Compare coverage, latency,
+   accuracy, corrections, quota, price and written reuse rights. No purchase
+   without owner approval.
+2. **Read-only foundation.** Isolated cricket tables, one internal data shape and
+   provider adapters. Load fixtures, results, series and scorecards from an
+   approved historical source.
+3. **Discovery.** Separate portal shell, homepage, fixtures, results, series,
+   search and filters.
+4. **Match centre.** Match detail, innings, batting and bowling tables,
+   partnerships, fall of wickets and commentary.
+5. **Live updates.** Leader-only fetcher, versioned WebSocket snapshots, polling
+   fallback, caching, public rate limits and clear delayed/stale/unavailable states.
+6. **Pilot and expand.** Start with a small licensed competition set. Add each
+   competition only after its coverage and licence checks pass.
+
+### Dependencies and architecture
+
+- **Gate:** P0 items 1–5, browser verification, Git review, remote CI and staging
+  approval.
+- **Licensing:** written commercial display rights, competition list, live delay,
+  caching and storage limits, scorecard and commentary rights, attribution, image
+  rights, request limits and cancellation terms. Current research is in
+  [cricket-data-licensing.md](../knowledge/cricket-data-licensing.md). No provider
+  is selected.
+- **Stack:** keep the vanilla SPA, Node.js HTTP/WebSocket server and PostgreSQL.
+  No new paid service or broker without approval.
+- **Boundaries:** provider adapters, cricket catalogue and match data, ingestion,
+  read API, realtime updates, presentation, and search are separate modules. The
+  live module cannot read or write auction tables.
+- **Isolation:** the portal has its own frontend entry and navigation. It does not
+  appear in the auction navigation until a later approved change.
+- **Realtime:** a separate channel and match version from auction rooms. A missed
+  update is repaired by one snapshot. Polling is the fallback.
+- **Data integrity:** stored snapshots, source attribution, last-updated time and
+  explicit coverage states. Provider outages must not become invented scores.
+
+### Acceptance criteria
+
+- A visitor can use BIDVERSE LIVE without an auction account.
+- Auction behaviour and realtime are unchanged.
+- Every published competition has a recorded licence and coverage check.
+- Every match shows source, last update and LIVE/UPCOMING/COMPLETED/DELAYED/
+  UNAVAILABLE state.
+- No fabricated or sample-as-real cricket data is shown.
+- WebSocket updates work with polling fallback and survive an update gap.
+- Search, filters and scorecards are usable at 360 px and with a keyboard.
+- Provider quotas, caching and public rate limits are tested.
 
 ---
 

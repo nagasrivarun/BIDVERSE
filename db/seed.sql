@@ -31,13 +31,13 @@ insert into teams (sport,name,short,color,key) values
 ('football','Coastal Eagles','CE','#247b88','fc-eagles')
 on conflict (key) do nothing;
 
-insert into leagues (name,sport,category,mark,c1,c2,description) values
-('IPL 2027','cricket','Domestic','IPL','#1d4c9c','#0b2440','Indian Premier League player auction'),
-('WPL 2027','cricket','Women''s','WPL','#7a2f6e','#2a0f2a','Women''s Premier League player auction'),
-('PKL Season 12','kabaddi','Domestic','PKL','#2f6b4f','#10261c','Pro Kabaddi League player auction'),
-('Premier League 2027','football','International','PL','#3b2a6e','#140f2b','English Premier League draft auction'),
-('La Liga Draft 2027','football','International','LL','#a1471f','#2b1207','Spanish La Liga draft auction'),
-('Champions League Draft','football','International','UCL','#1d3a8f','#0a1638','UEFA Champions League draft auction')
+insert into leagues (name,sport,category,mark,c1,c2,description,is_demo,is_listed) values
+('IPL 2027','cricket','Domestic','IPL','#1d4c9c','#0b2440','Indian Premier League player auction',false,true),
+('WPL 2027','cricket','Women''s','WPL','#7a2f6e','#2a0f2a','Hidden demo league. It holds men''s IPL teams and men''s player data, not a women''s competition.',true,false),
+('PKL Season 12','kabaddi','Domestic','PKL','#2f6b4f','#10261c','Pro Kabaddi League player auction',false,true),
+('Premier League 2027','football','International','PL','#3b2a6e','#140f2b','Demo football auction with fictional clubs. Not the real Premier League.',true,true),
+('La Liga Draft 2027','football','International','LL','#a1471f','#2b1207','Demo football auction with fictional clubs. Not the real La Liga.',true,true),
+('Champions League Draft','football','International','UCL','#1d3a8f','#0a1638','Demo football auction with fictional clubs. Not the real UEFA Champions League.',true,true)
 on conflict (name) do nothing;
 
 insert into league_teams (league_id,team_id)

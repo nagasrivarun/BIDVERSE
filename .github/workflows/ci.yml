@@ -176,6 +176,21 @@ jobs:
       - name: Dependency audit
         run: npm audit --omit=dev --audit-level=high
 
+      - name: Install Playwright Chromium
+        # Only the browser binary and its system libraries; no production package is added.
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Browser regression (desktop and mobile)
+        # Runs the real SPA in Chromium against the server started above: live,
+        # paused and completed controls, blocked completion, rapid clicks, delayed
+        # responses, 409 recovery and a silent request. Screenshots go to a temp
+        # directory so the committed evidence in verification/p0 stays untouched.
+        env:
+          SHOTS: /tmp/p0-browser-shots
+        run: node scripts/test-p0-browser.mjs
+
       - name: Server log
         if: failure()
         run: cat server.log

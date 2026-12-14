@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import WebSocket from "ws";
 
 const BASE = process.env.BASE_URL || "http://127.0.0.1:3000";
@@ -148,6 +149,66 @@ async function main() {
   });
   expect("server rejects an invalid purse", badPurse.status === 422, JSON.stringify(badPurse.data));
 
+  /* ---------------- league-team membership and mode allowlist ---------------- */
+  const crossLeagueTeam = await host.call("/api/rooms", {
+    method: "POST",
+    body: { competition: "La Liga Draft 2027", auctionMode: "Mega Auction", team: "fc-cosmos", visibility: "Public", bidTimer: 5, purse: 120 },
+  });
+  expect("server rejects a team from another league of the same sport", crossLeagueTeam.status === 422, JSON.stringify(crossLeagueTeam.data));
+  const crossSportTeam = await host.call("/api/rooms", {
+    method: "POST",
+    body: { competition: "La Liga Draft 2027", auctionMode: "Mega Auction", team: "mumbai", visibility: "Public", bidTimer: 5, purse: 120 },
+  });
+  expect("server rejects a team from another sport in the selected league", crossSportTeam.status === 422, JSON.stringify(crossSportTeam.data));
+
+  const modes = await host.call("/api/auction-modes");
+  const modeIds = modes.data && modes.data.modes ? modes.data.modes.map((m) => m.id) : [];
+  expect(
+    "the server advertises exactly the four implemented auction modes",
+    modes.status === 200 && modeIds.length === 4 && ["Mini Auction 2027", "Mega Auction", "Custom Auction", "Practice Auction"].every((m) => modeIds.includes(m)),
+    JSON.stringify(modeIds)
+  );
+  const frontendSource = fs.readFileSync(new URL("../app.js", import.meta.url), "utf8");
+  const frontendModeMatch = frontendSource.match(/const modeList = (\[[^\]]*\]);/);
+  const frontendModes = frontendModeMatch ? JSON.parse(frontendModeMatch[1]) : [];
+  expect(
+    "the frontend mode list exactly matches the server allowlist",
+    frontendModes.length === 4 && [...frontendModes].sort().join("|") === [...modeIds].sort().join("|"),
+    { frontendModes, modeIds }
+  );
+  const legends = await host.call("/api/rooms", {
+    method: "POST",
+    body: { competition: "IPL 2027", auctionMode: "Legends Upgrade", team: "mumbai", visibility: "Public", bidTimer: 5, purse: 120 },
+  });
+  expect("server rejects an unimplemented auction mode", legends.status === 422, JSON.stringify(legends.data));
+  const normalized = await host.call("/api/rooms", {
+    method: "POST",
+    body: { competition: "IPL 2027", auctionMode: "  mega   auction ", team: "delhi", visibility: "Private", bidTimer: 5, purse: 120 },
+  });
+  const normalizedState = normalized.status === 201 ? await host.call(`/api/rooms/${normalized.data.code}`) : { data: null };
+  expect(
+    "a supported mode is normalised to its canonical label",
+    normalized.status === 201 && normalizedState.data.room.auctionMode === "Mega Auction",
+    JSON.stringify({ status: normalized.status, mode: normalizedState.data && normalizedState.data.room.auctionMode })
+  );
+  const hiddenLeague = await host.call("/api/rooms", {
+    method: "POST",
+    body: { competition: "WPL 2027", auctionMode: "Mega Auction", team: "mumbai", visibility: "Public", bidTimer: 5, purse: 120 },
+  });
+  expect("a hidden demo league cannot be used for a new room", hiddenLeague.status === 422, JSON.stringify(hiddenLeague.data));
+
+  const catalogue = await host.call("/api/leagues");
+  const leagueNames = catalogue.data.leagues.map((l) => l.name);
+  expect("the catalogue hides the mislabelled WPL demo", !leagueNames.includes("WPL 2027"), JSON.stringify(leagueNames));
+  const laLiga = catalogue.data.leagues.find((l) => l.name === "La Liga Draft 2027");
+  expect("fictional football competitions are marked as demos", Boolean(laLiga && laLiga.isDemo === true), JSON.stringify(laLiga));
+  const footballPlayers = await host.call("/api/players?sport=football");
+  expect(
+    "every player statistic row is labelled as demo data",
+    footballPlayers.data.rows.length > 0 && footballPlayers.data.rows.every((p) => p.source === "demo"),
+    JSON.stringify(footballPlayers.data.rows.map((p) => p.source))
+  );
+
   const room = await host.call("/api/rooms", {
     method: "POST",
     body: { competition: "IPL 2027", auctionMode: "Mini Auction 2027", team: "mumbai", visibility: "Public", bidTimer: 5, purse: 100 },
@@ -259,6 +320,12 @@ async function main() {
   const priv = privateRoom.data.code;
   const listed = await p1.call("/api/rooms?status=waiting");
   expect("private room is absent from public listings", !listed.data.rooms.some((r) => r.code === priv));
+  const wrongLeagueJoin = await p2.call("/api/rooms/join", { method: "POST", body: { code: priv, team: "fc-cosmos" } });
+  expect("join rejects a team from another league in the same sport", wrongLeagueJoin.status === 422, JSON.stringify(wrongLeagueJoin.data));
+  const rightLeagueJoin = await p2.call("/api/rooms/join", { method: "POST", body: { code: priv, team: "fc-royal" } });
+  expect("join accepts a team from the room's league", rightLeagueJoin.status === 200, JSON.stringify(rightLeagueJoin.data));
+  const crossLeagueJoin = await p2.call("/api/rooms/join", { method: "POST", body: { code: priv, team: "mumbai" } });
+  expect("join rejects a team from another sport", crossLeagueJoin.status === 422, JSON.stringify(crossLeagueJoin.data));
   expect("invite code still opens the private room", (await p2.call(`/api/rooms/preview?code=${priv}`)).data.visibility === "Private");
 
   const practice = await host.call("/api/rooms", {

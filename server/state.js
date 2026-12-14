@@ -49,12 +49,14 @@ function mapLeagueRules(l) {
     maxSquad: l.max_squad == null ? null : Number(l.max_squad),
     minSquad: l.min_squad == null ? null : Number(l.min_squad),
     maxOverseas: l.max_overseas == null ? null : Number(l.max_overseas),
+    isDemo: Boolean(l.is_demo),
   };
 }
 
 async function previewRoom(pool, code) {
   const room = await roomRow(pool, code);
   const { rows } = await pool.query("select count(*)::int n from room_members where room_id=$1", [room.id]);
+  const league = await leagueForRoom(pool, room);
   return {
     code: room.code,
     sport: room.sport,
@@ -66,6 +68,7 @@ async function previewRoom(pool, code) {
     memberCount: rows[0].n,
     bidTimer: room.bid_timer,
     passwordProtected: Boolean(room.password_hash),
+    isDemo: Boolean(league && league.is_demo),
   };
 }
 
@@ -138,7 +141,17 @@ async function roomState(pool, code, viewerId) {
     squad: m.member_role === "spectator" ? 0 : m.squad,
   }));
   const meMember = membersOut.find((m) => m.userId === viewerId);
+  const minSquad = league && league.min_squad != null ? Number(league.min_squad) : null;
+  const shortfalls = minSquad == null
+    ? []
+    : membersOut
+        .filter((m) => !m.spectator && m.squad < minSquad)
+        .map((m) => ({ userId: m.userId, name: m.name, team: m.team, squad: m.squad }));
 
+  // The final lot is not "at the end" while it is still open for bids. The
+  // shortfall is only actionable after every lot has been decided.
+  const atEnd = room.current_position != null && room.current_position >= room.total_lots && room.lot_phase !== "bidding";
+  const blocked = atEnd && shortfalls.length > 0 && room.status !== "complete";
   const currentBid = room.current_bid != null ? round2(room.current_bid) : null;
   const increment = Number(room.min_increment || INCREMENT);
   const me = meMember
@@ -178,6 +191,17 @@ async function roomState(pool, code, viewerId) {
     },
     isHost: room.host_id === viewerId,
     viewerRole: meMember ? meMember.role : null,
+    completion: {
+      minSquad,
+      // Only meaningful at the end of the lot list; before that, managers are
+      // still allowed to be below the minimum.
+      atEnd,
+      blocked,
+      shortfalls,
+      message: blocked
+        ? `Every manager needs at least ${minSquad} players. ${shortfalls.map((s) => `${s.name} (${s.team}) has ${s.squad}`).join(", ")}.`
+        : null,
+    },
     members: membersOut,
     me,
     trades,
@@ -224,6 +248,7 @@ async function myTeams(pool, userId, code) {
   }
   const { rows: rooms } = await pool.query(
     `select r.*, u.display_name host_name, t.name team_name, t.short, t.color,
+            coalesce(lg.is_demo,false) is_demo,
             coalesce((select sum(l.price) from room_lots l where l.room_id=r.id and l.buyer_id=$1 and l.status='sold'),0)::float8 spent,
             coalesce((select count(*) from room_lots l where l.room_id=r.id and l.buyer_id=$1 and l.status='sold'),0)::int squad,
             coalesce((select count(*) from room_lots l join players p on p.id=l.player_id where l.room_id=r.id and l.status='sold' and l.buyer_id=$1 and p.nation='Overseas'),0)::int overseas
@@ -231,6 +256,7 @@ async function myTeams(pool, userId, code) {
        join room_members m on m.room_id=r.id and m.user_id=$1 and m.member_role='manager'
        join teams t on t.id=m.team_id
        join users u on u.id=r.host_id
+       left join leagues lg on lg.id=r.league_id
       where 1=1 ${codeFilter}
       order by r.created_at desc`,
     params
@@ -253,6 +279,7 @@ async function myTeams(pool, userId, code) {
       sport: r.sport,
       competition: r.competition,
       auctionMode: r.auction_mode,
+      demo: Boolean(r.is_demo),
       visibility: r.visibility,
       status: r.status,
       hostName: r.host_name,
@@ -306,7 +333,7 @@ async function analytics(pool, userId, code) {
   const meRow = board.rows.find((r) => r.userId === userId);
   return {
     hasData: true,
-    room: { code: unit.code, competition: unit.competition, status: unit.status, team: unit.team },
+    room: { code: unit.code, competition: unit.competition, status: unit.status, team: unit.team, demo: unit.demo },
     spent: unit.spent,
     remaining: unit.remaining,
     purse: unit.purse,
@@ -400,12 +427,14 @@ async function home(pool) {
       (select count(*) from teams)::int franchises,
       (select count(*) from rooms where status='live')::int live,
       (select count(*) from users)::int managers`),
-    pool.query("select l.*, (select count(*)::int from league_teams lt where lt.league_id=l.id) teams from leagues l order by l.id limit 6"),
+    pool.query("select l.*, (select count(*)::int from league_teams lt where lt.league_id=l.id) teams from leagues l where l.is_listed order by l.id limit 6"),
     pool.query(
       `select r.code, r.sport, r.competition, r.auction_mode, r.status, r.visibility, r.purse::float8,
-              r.bid_timer, (r.password_hash is not null) password_protected, u.display_name host_name,
-              (select count(*)::int from room_members m where m.room_id=r.id and m.member_role='manager') members
-         from rooms r join users u on u.id=r.host_id
+            r.bid_timer, (r.password_hash is not null) password_protected, u.display_name host_name,
+            coalesce(lg.is_demo,false) demo,
+            (select count(*)::int from room_members m where m.room_id=r.id and m.member_role='manager') members
+       from rooms r join users u on u.id=r.host_id
+       left join leagues lg on lg.id=r.league_id
         where r.visibility='Public' and r.status in ('waiting','live','paused')
         order by r.status='live' desc, r.created_at desc limit 8`
     ),
@@ -419,7 +448,7 @@ async function home(pool) {
 
 async function listLeagues(pool) {
   const { rows } = await pool.query(
-    "select l.*, (select count(*)::int from league_teams lt where lt.league_id=l.id) teams from leagues l order by l.id"
+    "select l.*, (select count(*)::int from league_teams lt where lt.league_id=l.id) teams from leagues l where l.is_listed order by l.id"
   );
   return rows.map(mapLeague);
 }
@@ -436,6 +465,8 @@ function mapLeague(l) {
     description: l.description,
     teams: l.teams,
     isCustom: Boolean(l.is_custom),
+    isDemo: Boolean(l.is_demo),
+    isListed: l.is_listed !== false,
     ownerId: l.owner_id || null,
     maxSquad: l.max_squad == null ? null : Number(l.max_squad),
     minSquad: l.min_squad == null ? null : Number(l.min_squad),
@@ -494,6 +525,7 @@ function mapRoomSummary(r) {
     sport: r.sport,
     competition: r.competition,
     auctionMode: r.auction_mode,
+    demo: Boolean(r.demo),
     status: r.status,
     visibility: r.visibility,
     purse: Number(r.purse),
@@ -517,8 +549,10 @@ async function listRooms(pool, { sport, status } = {}) {
   const { rows } = await pool.query(
     `select r.code, r.sport, r.competition, r.auction_mode, r.status, r.visibility, r.purse::float8,
             r.bid_timer, (r.password_hash is not null) password_protected, u.display_name host_name,
+            coalesce(lg.is_demo,false) demo,
             (select count(*)::int from room_members m where m.room_id=r.id and m.member_role='manager') members
        from rooms r join users u on u.id=r.host_id
+       left join leagues lg on lg.id=r.league_id
       where ${where.join(" and ")}
       order by r.status='live' desc, r.created_at desc limit 30`,
     params

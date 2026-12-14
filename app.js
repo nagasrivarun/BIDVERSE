@@ -26,6 +26,9 @@ const sportIcons = { Cricket: "🏏", Kabaddi: "🤼", Football: "⚽" };
 // "Challenge Auction" had no separate rule set in the engine, so they were
 // removed from the picker rather than advertised as playable (see docs/limitations.md).
 const modeList = ["Mini Auction 2027", "Mega Auction", "Custom Auction", "Practice Auction"];
+// Fictional competitions carry an unmistakable label wherever they appear.
+const demoTag = (on) => (on ? `<span class="tag demo-tag">DEMO</span>` : "");
+const demoNote = (on, text) => (on ? `<p class="muted small-note">${demoTag(true)} ${esc(text)}</p>` : "");
 
 const S = {
   user: null,
@@ -75,6 +78,9 @@ const S = {
   // Server-side room version from the last applied snapshot. Used to detect a
   // missed notification (a jump) or a stale snapshot (a lower version).
   roomRev: null,
+  // The host action that is in flight (start, pause, resume or next), as
+  // { name, code }. A second click is ignored while it is set.
+  roomAction: null,
   resyncAt: 0,
   realtimeResyncs: 0,
   joinCodeParam: null,
@@ -164,6 +170,7 @@ function clearRoomRuntime() {
   S.lastSyncAt = 0;
   S.lastSocketAt = 0;
   S.roomRev = null;
+  S.roomAction = null;
   S.resyncAt = 0;
   S.realtimeResyncs = 0;
   S.realtimeState = "offline";
@@ -865,7 +872,7 @@ async function renderHome() {
       ${[["Cricket", "IPL · International · Domestic", "cricket.jpg", "auctions"], ["Kabaddi", "PKL · National · State", "kabaddi.jpg", "auctions"], ["Football", "Premier League · La Liga · UCL", "football.jpg", "auctions"]].map(([name, sub, img, page]) => `<button class="sport-card" onclick="${name === "Cricket" ? "" : `S.sportTab='${name}';`}go('${page}')" style="background-image:url(images/${img})"><span class="sport-name">${name}</span><span class="sport-sub">${sub}</span><span class="chev" aria-hidden="true">›</span></button>`).join("")}
     </section>
     <div class="sec-head"><h2>🏆 Leagues</h2><button class="link" onclick="go('leagues')">View All →</button></div>
-    <section class="league-tiles">${home.leagues.map((l) => `<button class="league-tile" onclick="openLeague('${esc(l.name)}')" style="--c1:${esc(l.c1)};--c2:${esc(l.c2)}"><span class="lt-mark">${esc(l.mark)}</span><span class="lt-cup" aria-hidden="true">🏆</span><span class="lt-name">${esc(l.name)}</span><span class="lt-sub">${esc(sportLabels[l.sport])} · ${l.teams} teams</span></button>`).join("")}</section>
+    <section class="league-tiles">${home.leagues.map((l) => `<button class="league-tile" onclick="openLeague('${esc(l.name)}')" style="--c1:${esc(l.c1)};--c2:${esc(l.c2)}"><span class="lt-mark">${esc(l.mark)}</span><span class="lt-cup" aria-hidden="true">🏆</span><span class="lt-name">${esc(l.name)} ${demoTag(l.isDemo)}</span><span class="lt-sub">${esc(sportLabels[l.sport])} · ${l.teams} teams${l.isDemo ? " · Demo competition" : ""}</span></button>`).join("")}</section>
     <div class="sec-head"><h2>👑 Top Managers</h2><button class="link" onclick="go('leaderboard')">Full Leaderboard →</button></div>
     <section class="panel">${board.rows.length ? `<table class="dt compact"><thead><tr><th>#</th><th>Manager</th><th class="num">Squad Value</th><th class="num">Players</th></tr></thead><tbody>${board.rows.slice(0, 5).map((r) => `<tr><td>${r.rank}</td><td><b>${esc(r.name)}</b></td><td class="num gold-t">${money(r.value)}</td><td class="num">${r.won}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No managers have bought players yet. Be the first.</p>`}</section>
     <section class="section"><h2>How to Play</h2><div class="how"><p><b>① &nbsp;Create or join a room</b><br><span class="muted">Pick a league and a team, then invite friends with the room link.</span></p><p><b>② &nbsp;Wait for the host</b><br><span class="muted">Only the host can start the auction after managers have joined.</span></p><p><b>③ &nbsp;Bid within your purse</b><br><span class="muted">The server enforces increments, purse limits and squad size.</span></p></div></section>
@@ -874,7 +881,7 @@ async function renderHome() {
   </div>
   <aside class="rail">
     <section class="rail-card"><div class="rail-head"><span class="live-dot" aria-hidden="true"></span><b>Live &amp; waiting rooms</b><button class="link" onclick="go('auctions')">View All →</button></div>
-      <div class="rail-rows">${rooms.length ? rooms.map((r) => `<button class="rail-row" onclick="openRoom('${r.code}')"><span class="emblemsq" style="background:linear-gradient(140deg,#1d4c9c,#0b2440)">${esc(r.competition.slice(0, 2).toUpperCase())}</span><span class="rr-main"><b>${esc(r.competition)}</b><small>${r.members} managers · ${esc(r.hostName)} · ${money(r.purse)}</small></span><span class="live-badge">${r.status === "live" ? "LIVE" : "OPEN"}</span></button>`).join("") : `<p class="muted small-note">No public rooms yet. Create the first one.</p>`}</div>
+      <div class="rail-rows">${rooms.length ? rooms.map((r) => `<button class="rail-row" onclick="openRoom('${r.code}')"><span class="emblemsq" style="background:linear-gradient(140deg,#1d4c9c,#0b2440)">${esc(r.competition.slice(0, 2).toUpperCase())}</span><span class="rr-main"><b>${esc(r.competition)} ${demoTag(r.demo)}</b><small>${r.members} managers · ${esc(r.hostName)} · ${money(r.purse)}</small></span><span class="live-badge">${r.status === "live" ? "LIVE" : "OPEN"}</span></button>`).join("") : `<p class="muted small-note">No public rooms yet. Create the first one.</p>`}</div>
     </section>
     <section class="rail-card"><div class="rail-head"><b>📊 Arena stats</b></div><div class="stats-tiles"><div class="stat-tile"><span class="st-ico">👥</span><b>${home.stats.managers}</b><small>Managers</small></div><div class="stat-tile"><span class="st-ico">🏟️</span><b>${home.stats.franchises}</b><small>Teams</small></div><div class="stat-tile"><span class="st-ico">👤</span><b>${home.stats.players}</b><small>Players</small></div></div></section>
     <section class="rail-card"><div class="rail-head"><b>🔴 Live now</b></div>${home.stats.live ? `<p class="muted">${home.stats.live} live auction${home.stats.live > 1 ? "s" : ""} running.</p>` : `<p class="muted">No live auctions right now. Start one with your friends.</p>`}<button class="btn small wide" onclick="go('setup')">Create a room</button></section>
@@ -891,9 +898,9 @@ async function renderAuctions() {
   ${sportTabs()}
   <div class="board-bar"><select class="select" disabled aria-label="Auction type"><option>All Auction Types</option></select><span class="muted board-note">${rooms.length} room${rooms.length === 1 ? "" : "s"} · ${esc(S.sportTab)}</span></div>
   <div class="sec-head"><h2><span class="red-dot" aria-hidden="true"></span>Rooms</h2></div>
-  <section class="auction-grid">${rooms.length ? rooms.map((r) => `<article class="auction-card"><div class="ac-banner" style="background:linear-gradient(140deg,#1d4c9c,#0b2440)"><span class="ac-mark">${esc(r.competition.slice(0, 2).toUpperCase())}</span><span class="pill ${r.status === "live" ? "live" : "active"}">${r.status === "live" ? "Live" : r.status === "paused" ? "Paused" : "Waiting"}</span></div><div class="ac-body"><b>${esc(r.competition)}</b><div class="ac-meta"><span>👥 ${r.members}/10</span><span>💰 ${money(r.purse)}</span></div><p class="muted small-note">Host: ${esc(r.hostName)} · ${esc(r.auctionMode)} · ${r.bidTimer}s timer</p><button class="btn small" onclick="openRoom('${r.code}')">${r.status === "live" ? "Open room →" : "Join now →"}</button></div></article>`).join("") : `<div class="panel empty-panel"><b>No public rooms in ${esc(S.sportTab)}</b><p class="muted">Create one and share the invite link.</p></div>`}</section>
+  <section class="auction-grid">${rooms.length ? rooms.map((r) => `<article class="auction-card"><div class="ac-banner" style="background:linear-gradient(140deg,#1d4c9c,#0b2440)"><span class="ac-mark">${esc(r.competition.slice(0, 2).toUpperCase())}</span><span class="pill ${r.status === "live" ? "live" : "active"}">${r.status === "live" ? "Live" : r.status === "paused" ? "Paused" : "Waiting"}</span></div><div class="ac-body"><b>${esc(r.competition)} ${demoTag(r.demo)}</b><div class="ac-meta"><span>👥 ${r.members}/10</span><span>💰 ${money(r.purse)}</span></div><p class="muted small-note">Host: ${esc(r.hostName)} · ${esc(r.auctionMode)} · ${r.bidTimer}s timer</p><button class="btn small" onclick="openRoom('${r.code}')">${r.status === "live" ? "Open room →" : "Join now →"}</button></div></article>`).join("") : `<div class="panel empty-panel"><b>No public rooms in ${esc(S.sportTab)}</b><p class="muted">Create one and share the invite link.</p></div>`}</section>
   <div class="sec-head"><h2>✅ Completed auctions</h2></div>
-  <section class="auction-grid">${completed.rooms.length ? completed.rooms.map((r) => `<article class="auction-card"><div class="ac-banner" style="background:linear-gradient(140deg,#24453a,#0c1a15)"><span class="ac-mark">${esc(r.competition.slice(0, 2).toUpperCase())}</span><span class="pill draft">Completed</span></div><div class="ac-body"><b>${esc(r.competition)}</b><div class="ac-meta"><span>👥 ${r.members}</span><span>💰 ${money(r.purse)}</span></div><p class="muted small-note">Host: ${esc(r.hostName)} · ${esc(r.auctionMode)}</p><button class="btn small secondary" onclick="openRoom('${r.code}')">View results</button></div></article>`).join("") : `<div class="panel empty-panel"><b>No completed auctions in ${esc(S.sportTab)}</b><p class="muted">Finish an auction to see its results here.</p></div>`}</section>
+  <section class="auction-grid">${completed.rooms.length ? completed.rooms.map((r) => `<article class="auction-card"><div class="ac-banner" style="background:linear-gradient(140deg,#24453a,#0c1a15)"><span class="ac-mark">${esc(r.competition.slice(0, 2).toUpperCase())}</span><span class="pill draft">Completed</span></div><div class="ac-body"><b>${esc(r.competition)} ${demoTag(r.demo)}</b><div class="ac-meta"><span>👥 ${r.members}</span><span>💰 ${money(r.purse)}</span></div><p class="muted small-note">Host: ${esc(r.hostName)} · ${esc(r.auctionMode)}</p><button class="btn small secondary" onclick="openRoom('${r.code}')">View results</button></div></article>`).join("") : `<div class="panel empty-panel"><b>No completed auctions in ${esc(S.sportTab)}</b><p class="muted">Finish an auction to see its results here.</p></div>`}</section>
   <div class="sec-head"><h2>🚀 Create Your Auction</h2></div>
   <section class="mode-row">${createModes.map((m) => `<button class="mode-card ${m[1] === "Mega Auction" ? "featured" : ""}" onclick="startSetup(null,'${m[3]}')"><span class="mc-ico" aria-hidden="true">${m[0]}</span><b>${m[1]}</b><small>${m[2]}</small></button>`).join("")}<button class="btn create-btn" onclick="go('setup')">＋ Create Auction</button></section>`;
 }
@@ -908,8 +915,8 @@ async function renderLeague(name) {
   app.innerHTML = loading("Loading league...");
   const data = await request(`/api/leagues/${encodeURIComponent(name)}`);
   const l = data.league;
-  app.innerHTML = `<section class="page-hero" style="background-image:url(images/${l.sport}.jpg)"><div class="ph-copy"><span class="ph-icon">${esc(l.mark)}</span><div><h1>${esc(l.name)}</h1><p>${esc(l.description)}</p></div></div></section>
-  <div class="board-bar"><span class="muted">${esc(sportLabels[l.sport])} · ${esc(l.category)} · ${data.teams.length} franchises</span><button class="btn small" onclick="startSetup('${esc(l.name)}')">🔨 Join auction</button></div>
+  app.innerHTML = `<section class="page-hero" style="background-image:url(images/${l.sport}.jpg)"><div class="ph-copy"><span class="ph-icon">${esc(l.mark)}</span><div><h1>${esc(l.name)} ${demoTag(l.isDemo)}</h1><p>${esc(l.description)}</p></div></div></section>
+  <div class="board-bar"><span class="muted">${esc(sportLabels[l.sport])} · ${esc(l.category)} · ${data.teams.length} franchises${l.isDemo ? " · Demo competition with fictional clubs" : ""}</span><button class="btn small" onclick="startSetup('${esc(l.name)}')">🔨 Join auction</button></div>
   <div class="teams-layout"><div class="team-main"><section class="panel"><div class="rail-head"><b>👥 Franchises</b></div><div class="team-grid">${data.teams.map((t) => `<div class="team"><span class="team-initials" aria-hidden="true">${esc(t.short)}</span><b>${esc(t.name)}</b></div>`).join("")}</div></section>
   <section class="panel"><div class="rail-head"><b>🏆 Top managers in this league</b></div><table class="dt compact"><thead><tr><th>#</th><th>Manager</th><th class="num">Squad value</th><th class="num">Players</th></tr></thead><tbody>${data.managers.length ? data.managers.map((m, i) => `<tr><td>${i + 1}</td><td><b>${esc(m.name)}</b></td><td class="num gold-t">${money(m.value)}</td><td class="num">${m.won}</td></tr>`).join("") : `<tr><td colspan="4" class="empty">No auction results in this league yet.</td></tr>`}</tbody></table></section></div>
   <aside class="rail"><section class="rail-card"><div class="rail-head"><b>ℹ️ Auction info</b></div>${infoRow("Sport", sportLabels[l.sport])}${infoRow("Category", l.category)}${infoRow("Max squad", l.maxSquad == null ? "No limit" : l.maxSquad)}${infoRow("Max overseas", l.maxOverseas == null ? "No limit" : l.maxOverseas)}${infoRow("Min squad", l.minSquad == null ? "None" : l.minSquad)}${infoRow("Rooms created", data.rooms.total)}${infoRow("Live rooms", data.rooms.live)}${infoRow("Completed", data.rooms.complete)}<button class="btn small wide" onclick="startSetup('${esc(l.name)}')">Create room</button></section></aside></div>`;
@@ -925,7 +932,7 @@ async function renderLeagues() {
   <div class="leagues-layout"><div class="leagues-main">
     <div class="sec-head"><h2>All Leagues</h2></div>
     <div class="chip-row">${["All Leagues", "Domestic", "International", "Women's"].map((f) => `<button class="chip ${S.leagueFilter === f ? "active" : ""}" onclick="S.leagueFilter='${f}';render()">${f}</button>`).join("")}</div>
-    <section class="league-tile-grid">${list.length ? list.map((l) => `<button class="league-tile tall" data-league-tile="${esc(l.name.toLowerCase())}" onclick="openLeague('${esc(l.name)}')" style="--c1:${esc(l.c1)};--c2:${esc(l.c2)}"><span class="lt-mark">${esc(l.mark)}</span><span class="lt-name">${esc(l.name)}</span><span class="lt-sub">${esc(sportLabels[l.sport])} · ${l.teams} teams</span><span class="lt-sub">${esc(l.category)}${l.isCustom ? " · Custom" : ""}</span>${l.isCustom ? `<span class="tag">Your league</span>` : ""}</button>`).join("") : `<p class="muted">No leagues match that search.</p>`}</section>
+    <section class="league-tile-grid">${list.length ? list.map((l) => `<button class="league-tile tall" data-league-tile="${esc(l.name.toLowerCase())}" onclick="openLeague('${esc(l.name)}')" style="--c1:${esc(l.c1)};--c2:${esc(l.c2)}"><span class="lt-mark">${esc(l.mark)}</span><span class="lt-name">${esc(l.name)} ${demoTag(l.isDemo)}</span><span class="lt-sub">${esc(sportLabels[l.sport])} · ${l.teams} teams${l.isDemo ? " · Demo competition" : ""}</span><span class="lt-sub">${esc(l.category)}${l.isCustom ? " · Custom" : ""}${l.isDemo ? " · Demo" : ""}</span>${l.isCustom ? `<span class="tag">Your league</span>` : ""}</button>`).join("") : `<p class="muted">No leagues match that search.</p>`}</section>
   </div>
   <aside class="rail"><section class="rail-card"><div class="rail-head"><b>➕ Create a custom league</b></div><form onsubmit="createCustomLeague(event)"><div class="field"><label for="leagueName">League name</label><input id="leagueName" maxlength="60" required placeholder="e.g. Office Premier League"></div><div class="field"><label for="leagueSport">Sport</label><select id="leagueSport" class="select">${["cricket", "kabaddi", "football"].map((s) => `<option value="${s}">${sportLabels[s]}</option>`).join("")}</select></div><div class="field"><label for="leagueCategory">Category</label><select id="leagueCategory" class="select">${["Community", "Domestic", "International", "Women's"].map((c) => `<option>${c}</option>`).join("")}</select></div><div class="field"><label for="leagueMaxSquad">Max squad</label><input id="leagueMaxSquad" type="number" min="5" max="25" value="25"></div><div class="field"><label for="leagueMaxOverseas">Max overseas (blank = no limit)</label><input id="leagueMaxOverseas" type="number" min="0" max="25" placeholder="e.g. 8"></div><div class="field"><label for="leagueMinSquad">Min squad (blank = none)</label><input id="leagueMinSquad" type="number" min="0" max="25" placeholder="e.g. 12"></div><div class="field"><label for="leagueDesc">Description</label><input id="leagueDesc" maxlength="200" placeholder="Optional"></div><button class="btn small wide">Create league</button></form><p class="muted small-note">Your league uses every seeded franchise for the chosen sport. Its squad and overseas limits are enforced during bidding and trading.</p></section>
   <section class="rail-card"><div class="rail-head"><b>ℹ️ How leagues work</b></div><p class="muted small-note">Each league has its own franchises. When you start an auction you pick a league, a team and an auction mode; the server enforces the rules.</p></section>
@@ -995,9 +1002,9 @@ async function renderPlayers() {
   </div>
   <aside class="rail"><section class="rail-card profile">
     ${p ? `<div class="profile-head"><div><h3>${esc(p.name)} <span class="verified" title="Stored in PostgreSQL">✓</span></h3><small>${esc(p.country)} · ${esc(p.nation)} · ${esc(p.role)}</small></div></div>
-    <div class="pf-stats"><div><b>${esc(p.role)}</b><small>Role</small></div><div><b>${money(p.base_price)}</b><small>Base price</small></div><div><b>✓</b><small>Verified data</small></div></div>
+    <div class="pf-stats"><div><b>${esc(p.role)}</b><small>Role</small></div><div><b>${money(p.base_price)}</b><small>Base price</small></div><div><b>DEMO</b><small>Sample stats</small></div></div>
     <div class="pf-info"><div class="rail-head"><b>🪪 Player Info</b></div>${infoRow("Full name", p.name)}${infoRow("Role", p.role)}${infoRow("Nationality", p.country + " · " + p.nation)}${infoRow("Base price", money(p.base_price))}</div>
-    <div class="pf-info"><div class="rail-head"><b>📈 ${esc(sportLabels[p.sport])} statistics <span class="tag">DEMO</span></b></div>${playerStatRows(p)}</div>
+    <div class="pf-info"><div class="rail-head"><b>📈 ${esc(sportLabels[p.sport])} statistics <span class="tag demo-tag">DEMO</span></b></div>${playerStatRows(p)}<p class="muted small-note">Sample values. The same statistics are stored for every player in this sport; they are not real match records.</p></div>
     <button class="btn wide" onclick="bidFromPlayer(${p.id})">🔨 Bid on this player</button><p class="muted small-note">Bids go to the live lot in your room, if this player is on the block. Stats are clearly-labelled demo data.</p>` : `<p class="muted">No player selected.</p>`}
   </section></aside></div>`;
 }
@@ -1105,7 +1112,8 @@ async function renderSetup() {
     <div class="room-head"><button class="back-inline" onclick="goBack()">‹ Back</button><span class="muted">${esc(S.user.display_name)} · ${esc(sportLabels[league.sport])}</span></div>
     ${preview ? `<p class="join-note">🔗 Joining room <b>${esc(preview.code)}</b> · Host: <b>${esc(preview.hostName)}</b> · ${esc(preview.competition)} (${preview.memberCount} managers)</p>` : ""}
     <div class="field"><label for="setupName">Your name</label><input id="setupName" value="${esc(S.setup.name)}" maxlength="24" placeholder="Type your name" oninput="S.setup.name=this.value;document.getElementById('setupNameError').hidden=true"><p class="name-error" id="setupNameError" hidden>ⓘ Type your name</p></div>
-    <p class="sub">Competition: <b>${esc(S.setup.competition)}</b> <button class="link" onclick="go('leagues')">Change</button></p>
+    <p class="sub">Competition: <b>${esc(S.setup.competition)}</b> ${demoTag(league.isDemo)} <button class="link" onclick="go('leagues')">Change</button></p>
+    ${demoNote(league.isDemo, "Demo competition: the clubs, player statistics and prices are sample data, not official league records.")}
     <div class="step-label" id="setupTeamLabel">Pick your team</div>
     <div class="team-grid" role="group" aria-labelledby="setupTeamLabel">${S.setup.teams.map((t) => `<button class="team ${S.setup.team === t.key ? "active" : ""}" aria-pressed="${S.setup.team === t.key ? "true" : "false"}" onclick="S.setup.team='${esc(t.key)}';document.getElementById('setupTeamError').hidden=true;renderSetup()"><span class="team-initials" aria-hidden="true">${esc(t.short)}</span><b>${esc(t.name)}</b></button>`).join("")}</div>
     <p class="name-error" id="setupTeamError" hidden>ⓘ Pick a team</p>
@@ -1420,9 +1428,18 @@ function renderRoomState() {
   const me = room.me;
   const members = room.members;
   const hostChip = `<span class="room-host">${room.room.hostName ? "👑 Host: " + esc(room.room.hostName) : "No host"}</span>`;
-  const startBtn = room.isHost && room.room.status === "waiting" ? `<button class="btn small room-start" onclick="startRoom()" aria-label="Start the auction in room ${esc(room.room.code)}">▶ Start</button>` : "";
+  // Authoritative server flag: every lot is decided and squads are below the
+  // league minimum, so the room cannot advance or complete. Pause and Next
+  // player would only fail with a 409, so hide them while this is true.
+  const blockedCompletion = Boolean(room.completion && room.completion.blocked && room.completion.atEnd && room.room.status !== "complete");
+  // While a host action is in flight every host control is disabled and the
+  // acting button names what it is doing. The click that started it is the only
+  // request, so a rapid second click cannot settle another lot.
+  const pendingAction = S.roomAction && S.roomAction.code === room.room.code ? S.roomAction.name : null;
+  const busyAttr = pendingAction ? ` disabled aria-busy="true"` : "";
+  const startBtn = room.isHost && room.room.status === "waiting" ? `<button class="btn small room-start" onclick="startRoom()" aria-label="Start the auction in room ${esc(room.room.code)}"${busyAttr}>${pendingAction === "start" ? "▶ Starting…" : "▶ Start"}</button>` : "";
   const hostControls = room.isHost
-    ? `${room.room.status === "live" ? `<button class="btn small secondary" onclick="pauseRoom()" aria-label="Pause the auction">⏸ Pause</button><button class="btn small secondary" onclick="nextLot()" aria-label="Skip to the next player">⏭ Next player</button>` : ""}${room.room.status === "paused" ? `<button class="btn small room-start" onclick="resumeRoom()" aria-label="Resume the auction">▶ Resume</button>` : ""}`
+    ? `${room.room.status === "live" && !blockedCompletion ? `<button class="btn small secondary" onclick="pauseRoom()" aria-label="Pause the auction"${busyAttr}>${pendingAction === "pause" ? "⏸ Pausing…" : "⏸ Pause"}</button><button class="btn small secondary" onclick="nextLot()" aria-label="Skip to the next player"${busyAttr}>${pendingAction === "next" ? "⏭ Moving…" : "⏭ Next player"}</button>` : ""}${room.room.status === "paused" ? `<button class="btn small room-start" onclick="resumeRoom()" aria-label="Resume the auction"${busyAttr}>${pendingAction === "resume" ? "▶ Resuming…" : "▶ Resume"}</button>` : ""}`
     : "";
   const livePill = room.room.status === "live" ? `<span class="room-live">● Auction live</span>` : room.room.status === "paused" ? `<span class="room-live paused">⏸ Paused by host</span>` : room.room.status === "complete" ? `<span class="room-live complete">✓ Auction complete</span>` : "";
   const isSpectator = room.viewerRole === "spectator";
@@ -1433,7 +1450,7 @@ function renderRoomState() {
   const teamName = (uuid) => (members.find((m) => m.userId === uuid) || {}).team;
   let auctionPanel = "";
   if (room.room.status === "paused") {
-    auctionPanel = `<section class="auction-box"><div class="ab-wait"><b>⏸ Auction paused</b><p class="muted">The host paused the clock. Current lot ${a.position}/${a.total}${a.player ? " · " + esc(a.player.name) : ""} will continue when they resume.</p>${room.isHost ? `<button class="btn small" onclick="resumeRoom()">Resume auction</button>` : `<p class="muted small-note">Waiting for the host to resume.</p>`}</div></section>`;
+    auctionPanel = `<section class="auction-box"><div class="ab-wait"><b>⏸ Auction paused</b><p class="muted">The host paused the clock. Current lot ${a.position}/${a.total}${a.player ? " · " + esc(a.player.name) : ""} will continue when they resume.</p>${room.isHost ? `<button class="btn small" onclick="resumeRoom()"${busyAttr}>${pendingAction === "resume" ? "▶ Resuming…" : "Resume auction"}</button>` : `<p class="muted small-note">Waiting for the host to resume.</p>`}</div></section>`;
   } else if (room.room.status === "waiting") {
     auctionPanel = `<section class="auction-box"><div class="ab-wait"><b>Waiting for the host to start</b><p class="muted">${room.isHost ? "You are the host. Share the invite link, then press Start." : "The room will go live when " + esc(room.room.hostName) + " starts the auction."}</p></div></section>`;
   } else if (a.phase === "bidding" && a.player) {
@@ -1453,6 +1470,21 @@ function renderRoomState() {
   } else if (room.room.status === "complete") {
     auctionPanel = `<section class="auction-box"><div class="ab-wait"><b>Auction complete</b><p class="muted">All ${a.total} lots have been decided. Check My Teams for your final squad.</p><button class="btn small" onclick="go('myteams')">Open My Teams</button></div></section>`;
   }
+  if (blockedCompletion) {
+    const recovery = room.isHost
+      ? "This room has no more players to sell, so it cannot complete in its present state. Start a new auction with a league minimum that fits the player pool, or use a league without a minimum."
+      : "This room has no more players to sell, so it cannot complete in its present state. The host must start a new auction with a league minimum that fits the player pool.";
+    auctionPanel += `<section class="panel blocked-completion" role="note" aria-labelledby="blockedTitle">
+      <b id="blockedTitle">⚠️ Auction cannot complete</b>
+      <p class="small-note">${esc(room.completion.message)}</p>
+      <p class="muted small-note">${esc(recovery)} The room stays open and no squad is marked complete.${room.isHost ? " Pause and Next player are unavailable because the auction cannot advance." : ""}</p>
+      <div class="blocked-actions">
+        <button class="btn small" onclick="startSetup()" aria-label="Start a new auction">Start a new auction</button>
+        <button class="btn small secondary" onclick="go('myteams')" aria-label="Open My Teams">Open My Teams</button>
+        <button class="btn small secondary" onclick="go('home')" aria-label="Leave this room and go home">Leave room</button>
+      </div>
+    </section>`;
+  }
 
   const squad = room.decided.filter((d) => d.status === "sold" && me && !me.isSpectator && d.buyerId === me.userId);
   const playersTab = `<div class="member-list" role="list" aria-label="Managers and spectators">${members.length ? members.map((m) => `<div class="member" role="listitem"><span class="avatar" aria-hidden="true">${esc((m.name || "?")[0])}</span><div><b>${esc(m.name)}${m.host ? " 👑" : ""}</b><small>${m.spectator ? "Spectator" : `${esc(m.team)} · ${m.squad} players`}</small></div><span class="member-money">${m.spectator ? `<b>Watching</b><small>spectator</small>` : `<b>${money(m.remaining)}</b><small>left</small>`}</span><span class="presence" aria-hidden="true"></span></div>`).join("") : `<p class="muted">No managers yet.</p>`}</div>
@@ -1460,7 +1492,7 @@ function renderRoomState() {
   const canChat = isSpectator ? room.room.chatEnabled !== false : true;
   const chatTab = `<div class="chat-log" id="chatLog" role="log" aria-label="Room chat" aria-live="off">${room.chat.length ? room.chat.map((m) => `<p class="chat-msg"><b aria-hidden="true">●</b> <b>${esc(m.name)}:</b> ${esc(m.body)} <small class="muted">${new Date(m.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small></p>`).join("") : `<p class="muted small-note">No messages yet. Say hello.</p>`}</div>${canChat ? `<form class="chat-compose" onsubmit="sendChat(event)"><label class="sr-only" for="chatinput">Message the room</label><input id="chatinput" maxlength="200" placeholder="Say something..." required><button class="btn small" aria-label="Send message">➤</button></form>` : `<p class="muted small-note">Chat is closed in this room.</p>`}`;
   const leagueRules = room.room.league
-    ? `${infoRow("League", room.room.league.name)}${infoRow("Max squad (league)", room.room.league.maxSquad == null ? "No limit" : room.room.league.maxSquad)}${infoRow("Max overseas", room.room.league.maxOverseas == null ? "No limit" : room.room.league.maxOverseas)}${infoRow("Min squad", room.room.league.minSquad == null ? "None" : room.room.league.minSquad)}`
+    ? `${room.room.league.isDemo ? `<p class="muted small-note">${demoTag(true)} Demo competition: fictional clubs and sample player data.</p>` : ""}${infoRow("League", room.room.league.name)}${infoRow("Max squad (league)", room.room.league.maxSquad == null ? "No limit" : room.room.league.maxSquad)}${infoRow("Max overseas", room.room.league.maxOverseas == null ? "No limit" : room.room.league.maxOverseas)}${infoRow("Min squad", room.room.league.minSquad == null ? "None" : room.room.league.minSquad)}`
     : "";
   const settingsTab = `<div class="team-panel"><h2 class="panel-title">ROOM SETTINGS</h2>${infoRow("Auction mode", room.room.auctionMode)}${infoRow("Starting purse", money(room.room.purse))}${infoRow("Squad size", room.room.squadLimit)}${infoRow("Bid increment", money(room.room.minIncrement))}${infoRow("Bid timer", room.room.bidTimer + " seconds")}${infoRow("Visibility", room.room.visibility)}${infoRow("Password", room.room.passwordProtected ? "Protected" : "None")}${leagueRules}<p class="muted small-note">Bidding, purse limits, squad limits and league rules are enforced by the server. ${room.isHost ? "As host you can pause, resume and skip lots while the auction is live." : "Only the host can change room settings."}</p>
     ${room.isHost && room.room.status === "waiting" ? `<label class="field"><span class="muted">Bid timer</span><select class="select" id="roomTimer">${[5, 10, 15, 20, 25].map((s) => `<option value="${s}" ${room.room.bidTimer === s ? "selected" : ""}>${s} seconds</option>`).join("")}</select></label><button class="btn small" onclick="saveRoomSettings()">Save settings</button>` : ""}</div>`;
@@ -1490,7 +1522,7 @@ function renderRoomState() {
   const waitingRegion =
     room.room.status === "waiting" ? (room.isHost ? "You are the host · share the invite link so others can join." : "Waiting for the host to start…") : room.room.status === "live" ? "Auction in progress — bids are validated on the server." : "Auction complete.";
 
-  const shell = `<h1 class="room-h1">Auction room <span class="room-code">${esc(room.room.code)}</span> <span class="room-comp">${esc(room.room.competition)}</span></h1>
+  const shell = `<h1 class="room-h1">Auction room <span class="room-code">${esc(room.room.code)}</span> <span class="room-comp">${esc(room.room.competition)}</span> ${demoTag(room.room.league && room.room.league.isDemo)}</h1>
   <div class="room-head" id="roomRegion-head">${headRegion}</div>
   <div id="roomRegion-spectator">${spectatorNote}</div>
   <section class="invite" aria-label="Invite friends"><div class="invite-title">♧ &nbsp; Invite Friends</div><div class="muted" style="font-size:9px;margin-bottom:8px">Share the link to let friends join this room.</div><div class="invite-line"><input id="inviteLink" readonly aria-label="Invite link" value="${esc(link)}"><button class="btn small secondary" onclick="copyInvite()" aria-label="Copy invite link">▣ Copy</button><a class="btn small green" href="https://wa.me/?text=${encodeURIComponent("Join my BIDVERSE auction room " + room.room.code + ": " + link)}" target="_blank" rel="noopener">WhatsApp</a></div></section>
@@ -1622,14 +1654,124 @@ function startClock() {
   }, 250);
 }
 
-async function startRoom() {
-  try {
-    await request(`/api/rooms/${S.room.room.code}/start`, { method: "POST", body: {} });
-    toast("Auction started");
-    await syncAfterAction();
-  } catch (e) {
-    toast(e.message);
+/*
+ * Host room actions (start, pause, resume, next) run one at a time.
+ * Without the lock a rapid second click sends a second `next`, which settles the
+ * following lot and skips a player. The lock is released only after an
+ * authoritative snapshot is applied, so the next click works from the lot the
+ * server actually reached. `run` gets the room code captured at click time; a
+ * reply that belongs to a room the viewer has already left is ignored, and the
+ * server still validates every action on its own.
+ */
+// A host action that has not answered in this long has an unknown outcome. The
+// client never resends it: it refreshes the room and compares the revision.
+const ROOM_ACTION_TIMEOUT_MS = 12000;
+
+function roomActionMark(state) {
+  return {
+    rev: state && state.rev != null ? Number(state.rev) : null,
+    position: state && state.auction ? state.auction.position : null,
+    status: state && state.room ? state.room.status : null,
+  };
+}
+
+function inRoom(code) {
+  return Boolean(code && S.room && S.room.room && S.room.room.code === code);
+}
+
+/** Races a promise with a bounded wait, so a silent request cannot hang the UI. */
+function withRoomActionTimeout(promise, ms) {
+  let timer = null;
+  const guard = new Promise((resolve, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error("The server did not answer in time");
+      error.code = "room_action_timeout";
+      reject(error);
+    }, Math.max(1, ms));
+  });
+  return {
+    promise: Promise.race([promise, guard]),
+    clear: () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    },
+  };
+}
+
+/*
+ * A timed-out action is reconciled against the server, never retried. The
+ * refreshed revision, lot and status decide the message: no change means the
+ * action did not arrive, any change means the outcome is unknown and the host
+ * must read the fresh room. If no snapshot can be applied, the controls stay
+ * locked and the host is asked to reload instead of guessing.
+ */
+async function reconcileRoomAction(code, before) {
+  let refreshed = await refreshRoom(true);
+  if (!inRoom(code)) return "left";
+  const moved = (mark) => mark.rev !== before.rev || mark.position !== before.position || mark.status !== before.status;
+  // A push can overtake the snapshot request and invalidate it. If the applied
+  // state already moved, that push is the authoritative answer. Otherwise try one
+  // more snapshot; this repeats a read, never the action.
+  if (!refreshed && !moved(roomActionMark(S.room))) refreshed = await refreshRoom(true);
+  if (!inRoom(code)) return "left";
+  if (!refreshed && !moved(roomActionMark(S.room))) {
+    toast("No answer from the server. Reload the page to check this room before trying again.");
+    return "unverified";
   }
+  const after = roomActionMark(S.room);
+  const changed = after.rev !== before.rev || after.position !== before.position || after.status !== before.status;
+  // A changed room cannot be attributed to this action: the lot timer can settle
+  // a lot on its own. Say the outcome is unknown and point at the fresh state.
+  toast(
+    changed
+      ? "The server did not confirm this action in time. The room was refreshed — check the current player before you continue."
+      : "The action did not reach the server. Check the room, then try again."
+  );
+  return "reconciled";
+}
+
+async function runRoomAction(name, run, describe) {
+  if (!S.room || !S.room.room || S.roomAction) return false;
+  const code = S.room.room.code;
+  const token = { name, code };
+  const before = roomActionMark(S.room);
+  S.roomAction = token;
+  renderRoomState();
+  let unlock = true;
+  try {
+    const wait = withRoomActionTimeout(run(code), Number(S.roomActionTimeoutMs) > 0 ? Number(S.roomActionTimeoutMs) : ROOM_ACTION_TIMEOUT_MS);
+    let data;
+    try {
+      data = await wait.promise;
+    } finally {
+      wait.clear();
+    }
+    if (!inRoom(code)) return false;
+    const message = describe ? describe(data) : null;
+    if (message) toast(message);
+    // Apply the new lot before the lock opens: the push may still be in flight.
+    await refreshRoom(true);
+    return true;
+  } catch (e) {
+    if (!inRoom(code)) return false;
+    if (e && e.code === "room_action_timeout") {
+      unlock = (await reconcileRoomAction(code, before)) !== "unverified";
+      return false;
+    }
+    toast(e.message);
+    return false;
+  } finally {
+    if (S.roomAction === token && unlock) S.roomAction = null;
+    if (inRoom(code)) renderRoomState();
+  }
+}
+
+async function startRoom() {
+  await runRoomAction(
+    "start",
+    (code) => request(`/api/rooms/${code}/start`, { method: "POST", body: {} }),
+    () => "Auction started"
+  );
 }
 
 async function placeBid() {
@@ -1661,34 +1803,29 @@ async function sendChat(event) {
 }
 
 async function pauseRoom() {
-  try {
-    await request(`/api/rooms/${S.room.room.code}/pause`, { method: "POST", body: {} });
-    toast("Auction paused");
-    await syncAfterAction();
-  } catch (e) {
-    toast(e.message);
-  }
+  await runRoomAction(
+    "pause",
+    (code) => request(`/api/rooms/${code}/pause`, { method: "POST", body: {} }),
+    () => "Auction paused"
+  );
 }
 
 async function resumeRoom() {
-  try {
-    await request(`/api/rooms/${S.room.room.code}/resume`, { method: "POST", body: {} });
-    toast("Auction resumed");
-    await syncAfterAction();
-  } catch (e) {
-    toast(e.message);
-  }
+  await runRoomAction(
+    "resume",
+    (code) => request(`/api/rooms/${code}/resume`, { method: "POST", body: {} }),
+    () => "Auction resumed"
+  );
 }
 
+/* No confirm dialog: the button disables itself and shows "Moving…" instead, so
+ * the click is never lost to a modal and cannot be sent twice. */
 async function nextLot() {
-  if (!confirm("Settle the current lot now and move to the next player?")) return;
-  try {
-    const data = await request(`/api/rooms/${S.room.room.code}/next`, { method: "POST", body: {} });
-    toast(data.outcome ? `Lot closed as ${data.outcome}` : "Moved to the next lot");
-    await syncAfterAction();
-  } catch (e) {
-    toast(e.message);
-  }
+  await runRoomAction(
+    "next",
+    (code) => request(`/api/rooms/${code}/next`, { method: "POST", body: {} }),
+    (data) => (data && data.outcome ? `Lot closed as ${data.outcome}` : "Moved to the next lot")
+  );
 }
 
 async function sendTrade() {
@@ -1777,9 +1914,9 @@ async function renderMyTeams() {
   app.innerHTML = `${pageHero("👥", "My Teams", "Live squads, purses and auction history read from the database.", "myteams.jpg")}
   <div class="teams-layout"><div class="team-col">
   <div class="sec-head"><h2>👑 My Teams (${S.myTeams.length})</h2></div>
-  ${S.myTeams.map((x, i) => `<button class="team-card ${i === S.myTeamIdx ? "active" : ""}" onclick="S.myTeamIdx=${i};S.teamTab='Squad';render()"><span class="team-badge" style="background:${esc(x.team.color)}">${esc(x.team.short)}</span><span class="tc-main"><b>${esc(x.team.name)}</b><small>${esc(x.competition)} · ${esc(x.status)}</small></span>${statusPill(x.status)}<span class="chev-sm" aria-hidden="true">›</span></button>`).join("")}
+  ${S.myTeams.map((x, i) => `<button class="team-card ${i === S.myTeamIdx ? "active" : ""}" onclick="S.myTeamIdx=${i};S.teamTab='Squad';render()"><span class="team-badge" style="background:${esc(x.team.color)}">${esc(x.team.short)}</span><span class="tc-main"><b>${esc(x.team.name)}</b><small>${esc(x.competition)} ${demoTag(x.demo)} · ${esc(x.status)}</small></span>${statusPill(x.status)}<span class="chev-sm" aria-hidden="true">›</span></button>`).join("")}
   <button class="create-team" onclick="go('setup')">＋ Create New Team</button></div>
-  <div class="team-main"><div class="team-head"><span class="team-badge big" style="background:${esc(t.team.color)}">${esc(t.team.short)}</span><div><h2>${esc(t.team.name)}</h2><small>${esc(t.competition)} · room ${esc(t.code)} · host ${esc(t.hostName)}</small></div></div>
+  <div class="team-main"><div class="team-head"><span class="team-badge big" style="background:${esc(t.team.color)}">${esc(t.team.short)}</span><div><h2>${esc(t.team.name)}</h2><small>${esc(t.competition)} ${demoTag(t.demo)} · room ${esc(t.code)} · host ${esc(t.hostName)}</small></div></div>
   <div class="seg-tabs">${tabs.map((x) => `<button class="seg ${S.teamTab === x ? "active" : ""}" onclick="S.teamTab='${x}';render()">${x}</button>`).join("")}</div>
   ${myTeamTabBody(t)}
   <div class="team-actions"><button class="btn secondary" onclick="openRoom('${t.code}')">🔨 Open auction room</button><button class="btn gold-btn" onclick="S.squadCode='${t.code}';go('squad')">👥 View Full Squad</button><button class="btn secondary" onclick="exportSquad('${t.code}')">⬇ Export CSV</button><span class="muted small-note">Trade players from the room's Trades tab once the auction is not live.</span></div></div>
@@ -1911,7 +2048,7 @@ async function renderAnalytics() {
   if (!S.analyticsCode && teams.length) S.analyticsCode = teams[0].code;
   const a = await request(`/api/analytics${S.analyticsCode ? `?code=${encodeURIComponent(S.analyticsCode)}` : ""}`);
   const selector = teams.length
-    ? `<div class="board-bar"><select class="select" aria-label="Auction room for analytics" onchange="S.analyticsCode=this.value;S.aiText=null;S.aiError=null;render()">${teams.map((t) => `<option value="${t.code}" ${S.analyticsCode === t.code ? "selected" : ""}>${esc(t.team.name)} · ${esc(t.competition)} (${esc(t.status)})</option>`).join("")}</select><span class="muted board-note">Analytics are scoped to the selected room.</span></div>`
+    ? `<div class="board-bar"><select class="select" aria-label="Auction room for analytics" onchange="S.analyticsCode=this.value;S.aiText=null;S.aiError=null;render()">${teams.map((t) => `<option value="${t.code}" ${S.analyticsCode === t.code ? "selected" : ""}>${esc(t.team.name)} · ${esc(t.competition)}${t.demo ? " [DEMO]" : ""} (${esc(t.status)})</option>`).join("")}</select><span class="muted board-note">Analytics are scoped to the selected room.</span></div>`
     : "";
   if (!a.hasData) {
     app.innerHTML = `${pageHero("📊", "Analytics", "Insights are computed from your real squads.", "analytics.jpg")}${emptyPanel("No auction data yet", a.message, `<button class="btn" onclick="go('setup')">Start an auction</button>`)}`;
@@ -1924,7 +2061,8 @@ async function renderAnalytics() {
     ? `<section class="panel"><div class="rail-head"><b>✨ AI insights</b></div><p class="muted small-note">Generated from this room's real squad numbers and sent to the configured AI provider. Nothing is invented.</p>${S.aiText ? `<div class="insights"><p><span class="tick" aria-hidden="true">✓</span>${esc(S.aiText)}</p></div>` : ""}${S.aiError ? `<p class="small-note" style="color:#f87171">${esc(S.aiError)}</p>` : ""}<button class="btn small" ${S.aiBusy ? "disabled" : ""} onclick="generateInsights()">${S.aiBusy ? "Thinking…" : S.aiText ? "Generate again" : "Generate AI insights"}</button></section>`
     : "";
   app.innerHTML = `${pageHero("📊", "Analytics", "Computed from your live squad in PostgreSQL.", "analytics.jpg")}${selector}
-  <div class="board-bar"><span class="muted board-note">${esc(a.room.competition)} · ${esc(a.room.team.name)} · room ${esc(a.room.code)}</span></div>
+  <div class="board-bar"><span class="muted board-note">${esc(a.room.competition)} ${demoTag(a.room.demo)} · ${esc(a.room.team.name)} · room ${esc(a.room.code)}</span></div>
+  ${demoNote(a.room.demo, "Demo competition: player statistics and prices are sample data, not official league records.")}
   <section class="kpi-grid" aria-label="Auction totals">${[["💰", money(a.spent), "Total spent", "k1"], ["👛", money(a.remaining), "Remaining budget", "k2"], ["👥", `${a.squadSize}/${a.maxSquad}`, "Squad size", "k3"], ["📦", money(a.avgBuy), "Average buy", "k4"], ["🏆", a.rank ? "#" + a.rank : "—", "Leaderboard rank", "k5"], ["🎯", String(a.points), "Points", "k6"]].map((k) => `<div class="kpi ${k[3]}"><span class="kpi-ico" aria-hidden="true">${k[0]}</span><b>${k[1]}</b><small>${k[2]}</small></div>`).join("")}</section>
   <div class="analytics-grid">
     <section class="panel"><div class="rail-head"><b>📊 Spend by role</b></div>${roleSpendChart(a.roleBreakdown)}</section>
@@ -2034,7 +2172,7 @@ async function renderAI() {
   }
   const playerOptions = (selected) => players.map((p) => `<option value="${p.id}" ${Number(selected) === p.id ? "selected" : ""}>${esc(p.name)} · ${esc(p.role)} · ${esc(p.sport)}</option>`).join("");
   const roomSelect = teams.length
-    ? `<select id="aiRoom" class="select" aria-label="Room for AI context" onchange="S.ai.roomCode=this.value;S.ai.result=null;renderAI()"><option value="">No room context</option>${teams.map((t) => `<option value="${esc(t.code)}" ${S.ai.roomCode === t.code ? "selected" : ""}>${esc(t.team.name)} · ${esc(t.competition)} (${esc(t.status)})</option>`).join("")}</select>`
+    ? `<select id="aiRoom" class="select" aria-label="Room for AI context" onchange="S.ai.roomCode=this.value;S.ai.result=null;renderAI()"><option value="">No room context</option>${teams.map((t) => `<option value="${esc(t.code)}" ${S.ai.roomCode === t.code ? "selected" : ""}>${esc(t.team.name)} · ${esc(t.competition)}${t.demo ? " [DEMO]" : ""} (${esc(t.status)})</option>`).join("")}</select>`
     : `<p class="muted small-note">Join a room to add room records to the evidence.</p>`;
   const p1 = S.ai.playerIds[0] || (players[0] && players[0].id);
   const p2 = S.ai.playerIds[1] || (players[1] && players[1].id);
@@ -2281,7 +2419,7 @@ async function renderProfile() {
     <div class="pf-info">${infoRow("Username", "@" + S.user.username)}${infoRow("Email", S.user.email || "Not set")}${infoRow("Email status", S.user.email ? (verified ? "Verified" : "Not verified") : "No email")}${infoRow("Role", S.user.role || "user")}${infoRow("Joined", new Date(S.user.created_at).toLocaleDateString())}</div>
     ${S.user.email && !verified ? `<div class="panel" style="margin:10px 0"><b>Verify your email</b><p class="muted small-note">Verification is needed before password reset links can be trusted.${S.providers && S.providers.emailDelivery ? "" : " No email transport is configured on this server, so the link will be shown instead of emailed."}</p><button class="btn small" onclick="resendVerification()">Send verification link</button>${S.devLink ? `<p class="small-note"><a class="link" href="${esc(S.devLink)}">Open the verification link</a></p>` : ""}</div>` : ""}
     <div class="step-label">Your rooms (${teams.length})</div>
-    ${teams.length ? teams.map((t) => `<div class="auction-choice"><span><b>${esc(t.team.name)} · ${esc(t.competition)}</b><small>Room ${esc(t.code)} · ${esc(t.status)} · ${t.squadSize} players</small></span><button class="btn small secondary" onclick="openRoom('${t.code}')">Open</button></div>`).join("") : `<p class="muted small-note">No rooms yet.</p>`}
+    ${teams.length ? teams.map((t) => `<div class="auction-choice"><span><b>${esc(t.team.name)} · ${esc(t.competition)} ${demoTag(t.demo)}</b><small>Room ${esc(t.code)} · ${esc(t.status)} · ${t.squadSize} players</small></span><button class="btn small secondary" onclick="openRoom('${t.code}')">Open</button></div>`).join("") : `<p class="muted small-note">No rooms yet.</p>`}
     <div class="step-label">Security</div>
     <p class="muted small-note">Passwords can be changed with a single-use reset link.</p>
     <button class="btn secondary wide" onclick="renderAuth('forgot')">Send a password reset link</button>

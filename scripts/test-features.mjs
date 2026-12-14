@@ -370,6 +370,87 @@ async function main() {
     JSON.stringify(customView.data.room.league)
   );
 
+  /* ---------------- legacy room compatibility ---------------- */
+  const legacyRoom = await host.call("/api/rooms", {
+    method: "POST",
+    body: { competition: "PKL Season 12", auctionMode: "Practice Auction", team: "pkl-patna", visibility: "Private", bidTimer: 5, purse: 60 },
+  });
+  const legacyDb = new pg.Client({ connectionString: DB_URL });
+  await legacyDb.connect();
+  try {
+    await legacyDb.query("update rooms set league_id=null, auction_mode='Mini Auction (legacy)' where code=$1", [legacyRoom.data.code]);
+  } finally {
+    await legacyDb.end();
+  }
+  const legacyJoin = await p2.call("/api/rooms/join", { method: "POST", body: { code: legacyRoom.data.code, team: "pkl-jaipur" } });
+  expect("a legacy room without a league row still accepts a valid-sport team", legacyJoin.status === 200, JSON.stringify(legacyJoin.data));
+  const legacyStart = await host.call(`/api/rooms/${legacyRoom.data.code}/start`, { method: "POST", body: {} });
+  const legacyView = await host.call(`/api/rooms/${legacyRoom.data.code}`);
+  expect(
+    "a legacy room keeps its stored mode behaviour",
+    legacyStart.status === 200 && legacyView.data.auction.total === 12,
+    JSON.stringify({ start: legacyStart.data, total: legacyView.data.auction.total })
+  );
+  const legacyWrongSport = await p1.call("/api/rooms/join", { method: "POST", body: { code: legacyRoom.data.code, team: "mumbai" } });
+  expect("a started legacy room still refuses late manager joins", legacyWrongSport.status === 409, JSON.stringify(legacyWrongSport.data));
+
+  /* ---------------- minimum squad at auction completion ---------------- */
+  const blockLeagueName = `Min Block ${suffix}`;
+  const blockLeague = await host.call("/api/leagues", {
+    method: "POST",
+    body: { name: blockLeagueName, sport: "cricket", category: "Community", maxSquad: 25, minSquad: 5, description: "Minimum squad completion test" },
+  });
+  expect("a league with a minimum squad can be created", blockLeague.status === 201, JSON.stringify(blockLeague.data));
+  const blockRoom = await host.call("/api/rooms", {
+    method: "POST",
+    body: { competition: blockLeagueName, auctionMode: "Practice Auction", team: "mumbai", visibility: "Private", bidTimer: 5, purse: 100 },
+  });
+  await p1.call("/api/rooms/join", { method: "POST", body: { code: blockRoom.data.code, team: "chennai" } });
+  await host.call(`/api/rooms/${blockRoom.data.code}/start`, { method: "POST", body: {} });
+  let blockedNext = null;
+  for (let i = 0; i < 5; i += 1) {
+    blockedNext = await host.call(`/api/rooms/${blockRoom.data.code}/next`, { method: "POST", body: {} });
+  }
+  const lastLotView = await host.call(`/api/rooms/${blockRoom.data.code}`);
+  expect(
+    "the final lot is not reported as blocked while it is still open",
+    lastLotView.data.completion.atEnd === false && lastLotView.data.completion.blocked === false && lastLotView.data.auction.phase === "bidding",
+    JSON.stringify({ completion: lastLotView.data.completion, phase: lastLotView.data.auction.phase })
+  );
+  blockedNext = await host.call(`/api/rooms/${blockRoom.data.code}/next`, { method: "POST", body: {} });
+  expect(
+    "completion is refused when a manager is below the league minimum",
+    blockedNext.status === 409 && /at least 5 players/.test(blockedNext.data.error || "") && /Feature Host/.test(blockedNext.data.error || ""),
+    JSON.stringify(blockedNext.data)
+  );
+  const blockedView = await host.call(`/api/rooms/${blockRoom.data.code}`);
+  expect(
+    "a refused completion leaves the room live and reports the shortfall",
+    blockedView.data.room.status === "live" && blockedView.data.completion.atEnd === true && blockedView.data.completion.blocked === true && blockedView.data.completion.shortfalls.length === 2,
+    JSON.stringify(blockedView.data.completion)
+  );
+  const retry = await host.call(`/api/rooms/${blockRoom.data.code}/next`, { method: "POST", body: {} });
+  expect("a refused completion is not written later by a retry", retry.status === 409 && (await host.call(`/api/rooms/${blockRoom.data.code}`)).data.room.status === "live", JSON.stringify(retry.data));
+
+  const validLeagueName = `Min Valid ${suffix}`;
+  await host.call("/api/leagues", {
+    method: "POST",
+    body: { name: validLeagueName, sport: "cricket", category: "Community", maxSquad: 25, minSquad: 1, description: "Valid completion test" },
+  });
+  const validRoom = await host.call("/api/rooms", {
+    method: "POST",
+    body: { competition: validLeagueName, auctionMode: "Practice Auction", team: "mumbai", visibility: "Private", bidTimer: 5, purse: 100 },
+  });
+  await host.call(`/api/rooms/${validRoom.data.code}/start`, { method: "POST", body: {} });
+  const validLot = (await host.call(`/api/rooms/${validRoom.data.code}`)).data.auction;
+  await host.call(`/api/rooms/${validRoom.data.code}/bid`, { method: "POST", body: { amount: validLot.nextMin } });
+  let validNext = null;
+  for (let i = 0; i < 6; i += 1) {
+    validNext = await host.call(`/api/rooms/${validRoom.data.code}/next`, { method: "POST", body: {} });
+  }
+  const validView = await host.call(`/api/rooms/${validRoom.data.code}`);
+  expect("a valid auction still completes after the minimum is met", validNext.status === 200 && validView.data.room.status === "complete", JSON.stringify({ next: validNext.data, status: validView.data.room.status }));
+
   /* ---------------- uploads ---------------- */
   const avatar = await host.call("/api/me/avatar", { method: "POST", body: { dataUrl: TINY_PNG } });
   expect("a valid PNG avatar is accepted", avatar.status === 200 && /^\/uploads\/[a-z0-9-]+\.png$/.test(avatar.data.avatarPath || ""), JSON.stringify(avatar.data));

@@ -210,28 +210,56 @@ try {
 
   /* ---------------- sold lot and next player ---------------- */
   const guestId = guestSnap.state.me.userId;
-  const soldOnB = await waitFor(
-    guestSock.messages,
-    roomFrame((s) => s.decided.some((d) => d.status === "sold" && d.buyerId === guestId)),
-    12000,
-    0
+  const soldFor = (s) => s.decided.find((d) => d.status === "sold" && d.buyerId === guestId);
+  const soldOnB = await waitFor(guestSock.messages, roomFrame((s) => Boolean(soldFor(s))), 12000, 0);
+  expect("the timer sale is pushed to instance B", Boolean(soldOnB));
+  // Wait for A's own frame that contains the sale. Reading whatever frame arrived
+  // last on A is a stale-frame race: a chat, pause or resume push can be the
+  // newest frame while the sale is still crossing the instance boundary.
+  const soldOnA = await waitFor(hostSock.messages, roomFrame((s) => Boolean(soldFor(s))), 8000, 0);
+  expect("the same sale is pushed to instance A", Boolean(soldOnA));
+
+  // PostgreSQL is the tie-breaker: both pushed frames must describe the stored row.
+  const persisted = (await host.call(`/api/rooms/${code}`)).data;
+  const persistedSold = persisted.decided.filter((d) => d.status === "sold");
+  const persistedLot = persistedSold.find((d) => d.buyerId === guestId);
+  expect(
+    "the sale is persisted exactly once for the winning manager",
+    persistedSold.length === 1 && Boolean(persistedLot) && persistedLot.price === bidAmount,
+    persistedSold
   );
-  expect("the timer sale on one instance reaches the other", Boolean(soldOnB));
-  const soldState = soldOnB && soldOnB.state;
-  const soldOnA = roomStates(hostSock.messages).at(-1);
+  const storedLots = (
+    await db.query(
+      "select l.status, l.buyer_id, l.price, l.position from room_lots l join rooms r on r.id=l.room_id where r.code=$1 and l.status='sold'",
+      [code]
+    )
+  ).rows;
+  expect(
+    "the database stores the same sold lot",
+    storedLots.length === 1 && String(storedLots[0].buyer_id) === String(guestId) && Number(storedLots[0].price) === bidAmount && storedLots[0].position === persistedLot.position,
+    storedLots
+  );
+  const aLot = soldOnA && soldFor(soldOnA.state);
+  const bLot = soldOnB && soldFor(soldOnB.state);
   expect(
     "both instances agree on the sold lot",
-    Boolean(soldOnA && soldState) &&
-      soldOnA.decided.length === soldState.decided.length &&
-      soldOnA.decided.some((d) => d.status === "sold" && d.buyerId === guestId),
-    { a: soldOnA && soldOnA.decided, b: soldState && soldState.decided }
+    Boolean(aLot && bLot) && aLot.position === bLot.position && aLot.price === bLot.price && aLot.position === persistedLot.position && aLot.price === bidAmount,
+    { a: aLot, b: bLot, stored: storedLots[0] }
   );
 
-  const positionBeforeNext = roomStates(hostSock.messages).at(-1).auction.position;
+  // The next position is read from PostgreSQL, not from the newest pushed frame:
+  // the 4 s result pause can advance the lot while the check is running.
+  const beforeNext = (await host.call(`/api/rooms/${code}`)).data.auction.position;
   mark = guestSock.messages.length;
   expect("host advances to the next player on A", (await host.call(`/api/rooms/${code}/next`, { method: "POST", body: {} })).status === 200);
-  const nextOnB = await waitFor(guestSock.messages, roomFrame((s) => s.auction.position === positionBeforeNext + 1), 4000, mark);
+  const nextOnB = await waitFor(guestSock.messages, roomFrame((s) => s.auction.position === beforeNext + 1), 4000, mark);
   expect("the next player propagates to B", Boolean(nextOnB));
+  const afterNext = (await host.call(`/api/rooms/${code}`)).data.auction;
+  expect(
+    "both instances and the database agree on the next position",
+    Boolean(nextOnB) && afterNext.position === beforeNext + 1 && nextOnB.state.auction.position === afterNext.position,
+    { beforeNext, afterNext: afterNext.position, pushed: nextOnB && nextOnB.state.auction.position }
+  );
 
   /* ---------------- permissions across instances ---------------- */
   const specState = roomStates(specSock.messages).at(-1);

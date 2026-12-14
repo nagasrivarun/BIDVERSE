@@ -470,6 +470,11 @@ async function handleApi(pool, notify, req, res, url) {
       return true;
     }
 
+    if (path === "/api/auction-modes" && method === "GET") {
+      json(res, 200, { modes: auctions.AUCTION_MODES });
+      return true;
+    }
+
     if (path === "/api/home" && method === "GET") {
       json(res, 200, await state.home(pool));
       return true;

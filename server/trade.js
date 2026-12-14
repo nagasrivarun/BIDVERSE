@@ -13,6 +13,26 @@ async function rulesFor(pool, room) {
   return rows[0] || null;
 }
 
+/**
+ * Rejects a trade when either manager's team is outside the room's league.
+ * Teams are already checked when a manager joins; this guards stored rows that
+ * were changed outside that path. Legacy rooms without a league row are left
+ * to the sport check used by the rest of the engine.
+ */
+async function assertMemberTeams(db, room, userIds) {
+  if (!room.league_id) return;
+  const { rows } = await db.query(
+    `select m.user_id, t.name team
+       from room_members m join teams t on t.id=m.team_id
+      where m.room_id=$1 and m.user_id = any($2::bigint[])
+        and not exists (select 1 from league_teams lt where lt.league_id=$3 and lt.team_id=t.id)`,
+    [room.id, userIds, room.league_id]
+  );
+  if (rows.length) {
+    throw new ApiError(409, `League rule: ${rows.map((r) => r.team).join(", ")} is not part of this competition`);
+  }
+}
+
 async function squadOf(client, roomId, userId) {
   const { rows } = await client.query(
     `select count(*)::int squad,
@@ -89,6 +109,7 @@ async function createTrade(pool, room, user, body, notify) {
     );
     if (!recipient.rows.length) throw new ApiError(422, "That manager is not in this room");
     if (toUserId === user.id) throw new ApiError(422, "You cannot trade with yourself");
+    await assertMemberTeams(client, roomRow, [user.id, toUserId]);
 
     const league = await rulesFor(pool, roomRow);
     const target = await squadOf(client, room.id, toUserId);

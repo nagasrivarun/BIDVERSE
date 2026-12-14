@@ -46,13 +46,24 @@ This file tracks what the build genuinely does **not** do, so nothing is present
 ## Auction and trading
 
 - Room rules cover purse, squad size, increment, timer, visibility, password and league caps. There is no per-sport composition rule (minimum bowlers, role quotas) and no retention list.
-- **Auction modes differ by lot count, not by regulation.** Practice draws 6 players, Mini 12, Mega and Custom the whole sport pool, and the host purse/squad/increment/timer apply in all of them. "Legends Upgrade" and "Challenge Auction" had no separate rule set, so they were removed from the room picker; rooms already created with those labels keep their stored string. There are no retention lists, no per-sport role quotas.
+- **The league minimum is checked before completion.** If any manager has fewer than `min_squad` players, the room does not complete: the host gets an error naming each short squad and the room stays live. Such a room has no more lots, so the host must start a new auction with a feasible minimum. Leagues without a minimum complete as before.
+- **Host actions run one at a time, with a bounded wait.** Start, Pause, Resume and Next player disable every host control until the action's snapshot is applied, so a rapid second click cannot send a second `next` and skip a player. Next player no longer asks for confirmation in a modal dialog; the button says "Moving…" instead. A reply that belongs to a room the host has already left is ignored.
+- **A silent host action is reconciled, never resent.** After 12 seconds without a response the client refreshes the room and compares the revision, lot and status. If nothing moved it says the action did not reach the server; if anything moved it says the outcome is uncertain and asks the host to check the current player, because the lot timer can advance a lot on its own. If the refresh also fails, the controls stay locked and the message asks for a page reload. The action itself is never retried automatically.
+- **A blocked room hides the host Pause and Next player controls.** Once the server reports `completion.blocked` with `completion.atEnd`, the room screen shows only the explanation and the recovery actions (new auction, My Teams, home). The controls return when a fresh auction starts. The server still refuses `next` on a short squad, so the hidden button is not the only guard.
+- **Auction modes are a server allowlist.** Mini, Mega, Custom and Practice are accepted and normalised; any other string is refused. **Auction modes differ by lot count, not by regulation.** Practice draws 6 players, Mini 12, Mega and Custom the whole sport pool, and the host purse/squad/increment/timer apply in all of them. "Legends Upgrade" and "Challenge Auction" had no separate rule set, so they were removed from the room picker; rooms already created with those labels keep their stored string. There are no retention lists, no per-sport role quotas.
 - Lots advance automatically and can be skipped by the host; there is no bidding war "going once/twice" announcement or anti-snipe extension.
 - **A spectator can never become a manager mid-auction.** A late joiner watches with no team or purse, and a spectator may take a team only while the room is still waiting. After the start there is no host-authorized promotion flow: new managers need a room that has not started.
 - **Trading** supports direct offers (player + fee), accept/reject/cancel, purse/squad/league validation and row-locked execution. It does **not** support counteroffers, trade windows/expiry, multi-player swaps, or trades while the auction is live. Trade history is limited to the 40 most recent offers per manager per room.
 - A trade fee only moves purse room between the two managers via the lot price; there is no separate wallet or instalments.
 - Release removes the sold lot entirely (no unsold/re-auction history for that player).
 - No undo for a settled lot or a completed trade.
+
+## Demo catalogue data
+
+- **WPL 2027 is hidden from the catalogue.** Its teams are men's IPL franchises and its player pool is men's data, so it cannot stand for a women's league. The league row is kept for old rooms, but it is not listed and new rooms cannot use it.
+- **The football competitions are demos.** Premier League 2027, La Liga Draft 2027 and Champions League Draft use fictional clubs. They carry a DEMO label in the league list, league page, auction setup, room, My Teams, Profile room list, Analytics and the AI room selector, and their descriptions say they are not the real competitions.
+- **Every player statistic is sample data.** The values are the same for each player in a sport and are labelled DEMO on the player page. Prices are illustrative. No authentic licensed statistics are loaded.
+- **Migration 010 is additive and has no down migration.** The columns are safe to leave in place, but rolling the application back before this release makes the old code ignore `is_listed` and `is_demo`, so WPL 2027 becomes visible again and the DEMO labels disappear. Roll forward, or keep this release, after applying 010.
 
 ## Custom leagues
 
