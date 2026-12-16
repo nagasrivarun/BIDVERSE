@@ -59,7 +59,13 @@ async function main() {
   for (const [label, page] of [["host", host], ["guest", guest]]) {
     page.on("pageerror", (e) => pageErrors.push(`${label}: ${e.message}`));
     page.on("console", (msg) => {
-      if (msg.type() === "error") pageErrors.push(`${label} console: ${msg.text()}`);
+      if (msg.type() !== "error") return;
+      // Chromium logs a failed resource load for every 4xx response. The suite
+      // deliberately triggers 409 conflict responses on room actions (refused
+      // Next, a Next that races the lot timer), so only those are ignored.
+      // Page exceptions and all other console errors still fail the check.
+      if (/^Failed to load resource: the server responded with a status of 409 \(Conflict\)$/.test(msg.text())) return;
+      pageErrors.push(`${label} console: ${msg.text()}`);
     });
   }
 
