@@ -284,7 +284,7 @@ measured results are in [testing.md](testing.md). The prioritized plan is in
 `.github/workflows/ci.yml` runs on every push and pull request on Node.js 20 and 22:
 
 1. `npm ci` from the lockfile.
-2. `npm run lint`, then `npm run migrate` against a throwaway PostgreSQL 16 service container.
+2. `npm run lint`, then `npm run migrate -- --seed` and `npm run migrate` against a throwaway PostgreSQL 16 service container. The seed runs first so the repeated player-stat backfill in migration 002 finds the seeded players.
 3. Starts the server on `127.0.0.1:3000` and waits for `GET /api/health`.
 4. `npm test`, `npm run test:multiplayer`, `npm run test:features`, `npm run test:rls`, `npm run test:guards`, `npm run test:providers`, `npm run test:images`, `npm run test:headers`, `npm run test:observability`, `npm run test:recovery`, `npm run test:ai`.
 5. `API_ORIGIN=… npm run build` (the same static build Vercel runs) and `npm audit --omit=dev --audit-level=high`.
