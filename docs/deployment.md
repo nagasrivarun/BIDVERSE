@@ -284,10 +284,28 @@ measured results are in [testing.md](testing.md). The prioritized plan is in
 `.github/workflows/ci.yml` runs on every push and pull request on Node.js 20 and 22:
 
 1. `npm ci` from the lockfile.
-2. `npm run lint`, then `npm run migrate -- --seed` and `npm run migrate` against a throwaway PostgreSQL 16 service container. The seed runs first so the repeated player-stat backfill in migration 002 finds the seeded players.
-3. Starts the server on `127.0.0.1:3000` and waits for `GET /api/health`.
-4. `npm test`, `npm run test:multiplayer`, `npm run test:features`, `npm run test:rls`, `npm run test:guards`, `npm run test:providers`, `npm run test:images`, `npm run test:headers`, `npm run test:observability`, `npm run test:recovery`, `npm run test:ai`.
-5. `API_ORIGIN=… npm run build` (the same static build Vercel runs) and `npm audit --omit=dev --audit-level=high`.
+2. Lint: `npm run lint`.
+3. Fresh database: `npm run migrate -- --seed`, then `npm run migrate` against a throwaway PostgreSQL 16 service container. The seed runs first so the repeated player-stat backfill in migration 002 finds the seeded players.
+4. Start the server on `127.0.0.1:3000` and wait for `GET /api/health`.
+5. API and integration tests: `npm test`.
+6. Multiplayer tests: `npm run test:multiplayer`.
+7. Feature tests: `npm run test:features`.
+8. Row Level Security tests: `npm run test:rls`.
+9. Security guard regression tests: `npm run test:guards`.
+10. Provider tests against a local mock: `npm run test:providers`.
+11. Frontend regression tests: `npm run test:frontend`.
+12. Multi-instance cluster tests: `npm run test:cluster` on ports 3111 and 3112.
+13. Distributed limits and upload quotas: `npm run test:distributed` on ports 3121 and 3122.
+14. Anonymous image access and upload security: `npm run test:images`.
+15. Rate-limit header correctness across two instances: `npm run test:headers` on ports 3141 and 3142.
+16. Observability (logs, metrics, health, readiness): `npm run test:observability`.
+17. Operational recovery: `npm run test:recovery` on port 3171.
+18. AI knowledge and agent: `npm run test:ai` on port 3161.
+19. Backup and restore drill: `npm run db:drill`.
+20. Production build: `API_ORIGIN=http://127.0.0.1:3000 npm run build` (the same static build Vercel runs).
+21. Dependency audit: `npm audit --omit=dev --audit-level=high`.
+22. Install Playwright Chromium: `npm install --no-save playwright` and `npx playwright install --with-deps chromium`.
+23. Browser regression (desktop and mobile): `node scripts/test-p0-browser.mjs`, with screenshots written to `/tmp/p0-browser-shots` so the committed evidence is not overwritten.
 
 No repository secrets are required: the database is a disposable service container, the provider suite runs against a local mock, and each integration is otherwise exercised through its unconfigured path. A workflow run proves the code builds and the suites pass; it is not a deployment.
 
