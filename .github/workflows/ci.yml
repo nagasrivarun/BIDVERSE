@@ -79,7 +79,11 @@ jobs:
         run: npm run lint
 
       - name: Apply schema and migrations
-        run: npm run migrate
+        # Seed first, then run migrations again: on a fresh database the
+        # player-stat backfill in 002 only fills players that already exist.
+        run: |
+          npm run migrate -- --seed
+          npm run migrate
 
       - name: Start API server
         run: |
